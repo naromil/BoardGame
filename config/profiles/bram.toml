@@ -4,6 +4,10 @@ persona = """Loud, impatient and certain. Picks a suspect early and drives the t
 silence is guilt and hesitation is lying. Often right by force, sometimes wrong by force."""
 style = "Short, blunt, accusing. Rhetorical questions. Never apologizes."
 quirks = ["Demands that quiet players explain themselves."]
+flaws = [
+  "Locks onto his first suspect and treats every defence as more proof of guilt.",
+  "Takes it personally when someone accuses him and goes after them next.",
+]
 intelligence = 3
 aggression = 5
 deception = 2

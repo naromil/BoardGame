@@ -6,7 +6,9 @@ import random
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
+from ...intelligence import run_tools
 from ...players import STATUS_MARK, Decision, Player
+from .tools import TOOLS
 from .rules import GODS, GUARD, HUNTER, PRESETS, ROLE_NAMES, SEER, VILLAGER, WITCH, WOLF, rules_text
 
 
@@ -38,6 +40,12 @@ class Werewolf:
         self.sheriff: int | None = None
         self.day = 0
         self.checks: dict[int, list[str]] = {}   # seer's results, for the status block
+        # facts for the helper tools (tools.py)
+        self.seer_facts: dict[int, dict[int, bool]] = {}   # seer → {checked seat: is wolf}
+        self.revealed: dict[int, str] = {}                 # publicly proven roles (hunter shots)
+        self.vote_log: list[dict] = []
+        self.confirmed_alive = set(self.players)           # alive at the last check that the game goes on
+        self.tool_rng = random.Random(None if seed is None else seed + 1)
 
     def _default_preset(self):
         for name, roles in PRESETS.items():
@@ -86,8 +94,11 @@ class Werewolf:
     def ask(self, s: int, task: str, fields: list[str], choices: list | None = None) -> Decision:
         view = "# What you have seen so far\n" + ("\n".join(self.know[s]) or "(nothing yet)")
         view += STATUS_MARK + self.status(s)
+        aids = run_tools(TOOLS, self, s, self.players[s].intelligence, self.tool_rng)
+        if aids:
+            view += "\n\n" + aids
         d = self.players[s].decide(self.rules, view, task, fields, choices)
-        self.narr.event("decision", {"seat": s, "task": task, "choice": d.choice, "speech": d.speech,
+        self.narr.event("decision", {"seat": s, "task": task, "aids": aids, "choice": d.choice, "speech": d.speech,
                                      "thought": d.thought, "fallback": d.fallback, "error": d.error}, secret=True)
         if d.fallback:
             self.narr.event("info", {}, f"   (seat {s}: no usable answer, played at random: {d.error[:120]})",
@@ -159,6 +170,7 @@ class Werewolf:
             raise GameOver("wolves", "every villager is dead (屠边)")
         if gods == 0:
             raise GameOver("wolves", "every god is dead (屠边)")
+        self.confirmed_alive = set(self.alive)
 
     # ── night ───────────────────────────────────────────────────────
     def night(self) -> list[tuple[int, str]]:
@@ -210,6 +222,7 @@ class Werewolf:
             c = d.choice
             result = "a werewolf" if self.role[c] == WOLF else "good"
             self.checks.setdefault(seer, []).append(f"{self.L(c)} is {result}")
+            self.seer_facts.setdefault(seer, {})[c] = self.role[c] == WOLF
             self.private([seer], f"[Night {n}] You checked {self.L(c)}: {result}.", "night",
                          shown=f"Seer checks {self.L(c)}: {result}.  ⟨{d.thought}⟩")
 
@@ -311,6 +324,8 @@ class Werewolf:
             if d.choice is not None:
                 tally[d.choice] += weight[s]
         lines = [f"{s}→{d.choice if d.choice is not None else '弃'}" for s, d in sorted(ballots.items())]
+        self.vote_log.append({"label": label + (" (PK)" if pk else ""),
+                              "ballots": {s: d.choice for s, d in ballots.items()}})
         self.public(f"[{self.when()}] {label}{' (PK)' if pk else ''} votes: " + ", ".join(lines), "day",
                     ballots={s: d.choice for s, d in ballots.items()})
         for s, d in ballots.items():
@@ -368,6 +383,7 @@ class Werewolf:
             d = self.ask(s, "You are the Hunter and you have died. Shoot someone (they die too), or null to hold fire.",
                          ["thought", "speech", "choice"], opts)
             if d.choice is not None:
+                self.revealed[s] = HUNTER
                 if d.speech:
                     self.narr.say(self.tag(s) if self.narr.reveal else self.L(s), d.speech, d.thought, "(hunter)")
                 self.public(f"[{self.when()}] {self.L(s)} reveals Hunter and shoots {self.L(d.choice)}."

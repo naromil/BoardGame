@@ -89,3 +89,58 @@ class ConfigTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IntelligenceTest(unittest.TestCase):
+    def test_effort_follows_intelligence_unless_pinned(self):
+        from boardgame.intelligence import effort_for
+        self.assertEqual([effort_for(i) for i in range(1, 6)], ["low", "medium", "high", "xhigh", "max"])
+        p = AIPlayer(seat=1, profile=Profile(id="x", name="X", intelligence=2, effort="max"), provider=Mock())
+        self.assertEqual(p.effort, "max")
+
+    def test_intelligence_is_not_in_the_prompt_but_flaws_are(self):
+        prof = Profile(id="x", name="X", intelligence=5, flaws=["You trust the first seer claim."])
+        text = prof.describe()
+        self.assertNotIn("master", text)
+        self.assertIn("You trust the first seer claim.", text)
+
+    def test_tools_unlock_by_intelligence(self):
+        import random
+        from boardgame.games.werewolf.tools import TOOLS
+        from boardgame.intelligence import run_tools
+        game, _ = play(9, 2)
+        self.assertEqual(run_tools(TOOLS, game, 1, 1, random.Random(0)), "")
+        two = run_tools(TOOLS, game, 1, 2, random.Random(0))
+        self.assertIn("Vote ledger", two)
+        self.assertNotIn("World solver", two)
+        self.assertIn("World solver", run_tools(TOOLS, game, 1, 5, random.Random(0)))
+
+    def test_exact_solver_never_rules_out_the_truth(self):
+        import random
+        from boardgame.games.werewolf.tools import WorldSolver
+        solver = WorldSolver()
+        for n in (9, 12):
+            for seed in range(5):
+                narr = Narrator(None, reveal=True, thoughts=False, quiet=True)
+                players = table(n, seed)
+                for p in players:
+                    p.profile = Profile(id=p.profile.id, name=p.profile.name, intelligence=5)
+                game = get_game("werewolf").Game(players, {}, narr, seed=seed)
+                checked = []
+                orig = game.ask
+
+                def spy(s, *a, _orig=orig, _g=game):
+                    out = solver.run(_g, s, 5, random.Random(0))
+                    if out:
+                        checked.append(1)
+                        for line in out.splitlines():
+                            if line.startswith("Certainly wolf:"):
+                                for tok in line.split(":")[1].split(","):
+                                    self.assertEqual(_g.role[int(tok.strip().rstrip("号"))], "wolf")
+                            if line.startswith("Certainly not wolves"):
+                                for tok in line.split(":")[1].split(","):
+                                    self.assertNotEqual(_g.role[int(tok.strip().rstrip("号"))], "wolf")
+                    return _orig(s, *a)
+                game.ask = spy
+                game.run()
+                self.assertTrue(checked)

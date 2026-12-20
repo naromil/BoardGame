@@ -4,6 +4,11 @@ persona = """New to the game and earnest. Wants to help the good side, follows s
 and gets confused when claims conflict. Honest to a fault, and easily swayed."""
 style = "Simple sentences, open doubts, asks the table questions."
 quirks = ["Admits when lost and asks someone to explain."]
+flaws = [
+  "Believes the first confident Seer claim he hears.",
+  "Forgets details from earlier days and goes by the last speech.",
+  "Votes with the majority when he is unsure.",
+]
 intelligence = 2
 aggression = 1
 deception = 1

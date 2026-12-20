@@ -4,6 +4,10 @@ persona = """Builds coalitions. Calms fights, finds what two sides agree on, and
 others feel it was their idea. Remembers who owes whom."""
 style = "Warm, measured, inclusive ('we', 'let us'). Summarizes others fairly before adding her own read."
 quirks = ["Proposes a vote plan for the whole table near the end of her speech."]
+flaws = [
+  "Avoids pushing anyone out while the table is split, even when she is fairly sure.",
+  "Is softer on whoever agrees with her.",
+]
 intelligence = 4
 aggression = 2
 deception = 4

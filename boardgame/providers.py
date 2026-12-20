@@ -33,6 +33,7 @@ class Request:
     fields: list[str]
     choices: list | None = None
     temperature: float | None = None
+    effort: str | None = None   # low | medium | high | xhigh | max (from intelligence.EFFORTS)
 
 
 class ProviderError(RuntimeError):
@@ -56,13 +57,30 @@ class OpenAICompatible(Provider):
     max_tokens: int = 800
     timeout: float = 120
     extra_headers: dict = field(default_factory=dict)
+    # How this endpoint takes thinking effort:
+    #   "none"        ignored (e.g. deepseek-chat)
+    #   "openrouter"  body.reasoning.effort, clamped to low/medium/high
+    #   "openai"      body.reasoning_effort, clamped to low/medium/high
+    effort_style: str = "none"
+    # Optional effort → model switch, e.g. {low = "deepseek-chat", xhigh = "deepseek-reasoner"};
+    # an effort with no entry uses the nearest lower one that has one.
+    model_by_effort: dict = field(default_factory=dict)
+
+    def model_for(self, effort: str | None) -> str:
+        if not effort or not self.model_by_effort:
+            return self.model
+        from .intelligence import EFFORTS
+        for e in reversed(EFFORTS[: EFFORTS.index(effort) + 1]):
+            if e in self.model_by_effort:
+                return self.model_by_effort[e]
+        return self.model
 
     def complete(self, req: Request) -> str:
         key = os.environ.get(self.api_key_env or "", "")
         if self.api_key_env and not key:
             raise ProviderError(f"{self.name}: environment variable {self.api_key_env} is not set (put it in .env)")
         body = {
-            "model": self.model,
+            "model": self.model_for(req.effort),
             "messages": [
                 {"role": "system", "content": req.system},
                 {"role": "user", "content": req.prompt},
@@ -70,6 +88,12 @@ class OpenAICompatible(Provider):
             "temperature": req.temperature if req.temperature is not None else self.temperature,
             "max_tokens": self.max_tokens,
         }
+        if req.effort and self.effort_style in ("openrouter", "openai"):
+            e = {"xhigh": "high", "max": "high"}.get(req.effort, req.effort)
+            if self.effort_style == "openrouter":
+                body["reasoning"] = {"effort": e}
+            else:
+                body["reasoning_effort"] = e
         headers = {"Content-Type": "application/json", **self.extra_headers}
         if key:
             headers["Authorization"] = f"Bearer {key}"
@@ -118,6 +142,8 @@ class ClaudeCLI(Provider):
             "--strict-mcp-config",
             "--output-format", "json",
         ]
+        if req.effort:
+            cmd += ["--effort", req.effort]
         try:
             p = subprocess.run(cmd, input=req.prompt, capture_output=True, text=True, timeout=self.timeout)
         except subprocess.TimeoutExpired as e:
@@ -167,6 +193,8 @@ def build_provider(name: str, spec: dict) -> Provider:
             max_tokens=spec.get("max_tokens", 800),
             timeout=spec.get("timeout", 120),
             extra_headers=spec.get("headers", {}),
+            effort_style=spec.get("effort_style", "none"),
+            model_by_effort=spec.get("model_by_effort", {}),
         )
     if kind == "claude-cli":
         return ClaudeCLI(name=name, model=spec.get("model", "sonnet"), binary=spec.get("binary", "claude"),

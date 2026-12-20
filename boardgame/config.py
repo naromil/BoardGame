@@ -95,14 +95,15 @@ def seat_players(lineup: dict, *, provider_override: str | None = None, seed: in
         raise ValueError("lineup has no [[seats]]")
     for i, s in enumerate(seats, start=1):
         if s.get("human"):
-            players.append(HumanPlayer(seat=i, name=s.get("name", "You")))
+            players.append(HumanPlayer(seat=i, name=s.get("name", "You"), intelligence=s.get("intelligence")))
             continue
         pid = s.get("profile")
         if pid not in profiles:
             raise KeyError(f"seat {i}: profile {pid!r} not in config/profiles/")
         prof = profiles[pid]
-        if s.get("name"):
-            prof = replace(prof, name=s["name"])
+        for key in ("name", "intelligence", "effort"):   # per-seat overrides of the profile
+            if s.get(key) is not None:
+                prof = replace(prof, **{key: s[key]})
         pname = provider_override or s.get("provider") or prof.provider or lineup.get("default_provider")
         if not pname:
             raise ValueError(f"seat {i} ({pid}): no provider set on seat, profile or lineup")

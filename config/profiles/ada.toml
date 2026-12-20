@@ -4,6 +4,10 @@ persona = """A cold, exact logician. Treats the game as a proof: every claim, vo
 and contradictions are the only evidence worth having. Rarely emotional, never in a hurry."""
 style = "Numbered points, seat numbers, no filler. States confidence as a rough percentage."
 quirks = ["Keeps a running list of who voted for whom and quotes it back."]
+flaws = [
+  "Trusts a tidy logical chain over her gut, so a wolf who speaks in clean logic can fool her.",
+  "Will not change a read until someone shows her a contradiction, even when the mood of the table has turned.",
+]
 intelligence = 5
 aggression = 3
 deception = 3

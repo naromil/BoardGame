@@ -34,15 +34,39 @@ JSONL log, every decision and private thought included, to `logs/`.
 
 ## Profiles
 
-Each profile has `name`, `title`, `persona`, `style`, `quirks`, and six 1–5
-scales: `intelligence`, `aggression`, `deception`, `trust`, `risk`, `verbosity`.
-The scales become plain sentences in the system prompt (`boardgame/profiles.py`),
-so they work on any model. `intelligence` is acted, not real: a profile can be
-put on a stronger model with `provider`/`model` for real strength.
+Each profile has `name`, `title`, `persona`, `style`, `quirks`, `flaws`, five
+1–5 personality scales (`aggression`, `deception`, `trust`, `risk`,
+`verbosity`) that become plain sentences in the prompt, and `intelligence`.
 
 The eight: Ada the Analyst, Bram the Bulldozer, Cleo the Diplomat, Dov the
 Gambler, Eli the Novice, Faye the Skeptic, Gus the Quiet Watcher, Hana the
 Storyteller.
+
+## Intelligence
+
+`intelligence` (1–5) is capability. It never appears in the prompt
+(`boardgame/intelligence.py`):
+
+- **Thinking effort**: 1–5 → `low`, `medium`, `high`, `xhigh`, `max`. Claude
+  gets `--effort`; OpenRouter gets `reasoning.effort`; DeepSeek switches to
+  `deepseek-reasoner` from 4 up (`model_by_effort`). A profile can pin
+  `effort`. A seat can override `intelligence` or `effort`.
+- **Helper tools**: deterministic aids that a game computes and puts in the
+  player's view. 狼人杀 (`games/werewolf/tools.py`):
+
+  | Intelligence | Aids |
+  |---|---|
+  | 1 | none |
+  | 2 | vote ledger, latest round only |
+  | 3 | full vote ledger |
+  | 4 | + world solver, blurred (±20 points, rounded) |
+  | 5 | + world solver, exact, with certain wolves / certain good |
+
+  The world solver brute-forces every deal of the hidden roles that fits the
+  player's hard facts: own role, wolf teammates, seer results, hunter reveals,
+  and that the game hasn't ended.
+- **Flaws** limit a player in character, for when the model is too smart:
+  "Believes the first confident Seer claim he hears."
 
 ## 狼人杀 rules implemented
 

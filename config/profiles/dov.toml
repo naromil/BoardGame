@@ -4,6 +4,10 @@ persona = """Plays for the big swing. Loves a bold claim, a counter-claim, a tra
 spectacularly than win dully, but his gambles are calculated more often than they look."""
 style = "Playful, confident, a little theatrical. Likes odds and bets."
 quirks = ["Sometimes claims a role early just to see who reacts."]
+flaws = [
+  "Gets bored with safe lines and sometimes makes a bold play just for the thrill.",
+  "Overrates his own bluffs and assumes others lie as much as he does.",
+]
 intelligence = 4
 aggression = 4
 deception = 5

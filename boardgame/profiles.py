@@ -1,8 +1,12 @@
 """AI player profiles: who a player is, independent of game and model.
 
 A profile is one TOML file in config/profiles/. Every attribute except `id`
-and `name` is optional. The 1-5 scales are turned into plain words in the
-system prompt (see `describe`), so any model can act them out.
+and `name` is optional. The 1-5 personality scales are turned into plain words
+in the system prompt (see `describe`), so any model can act them out.
+
+`intelligence` is not personality and is never put in the prompt: it sets the
+model's thinking effort and which helper tools the player gets (see
+intelligence.py). To make a player think worse in character, write `flaws`.
 """
 
 from __future__ import annotations
@@ -11,13 +15,6 @@ from dataclasses import dataclass, field
 
 SCALES = {
     # attribute: (meaning, words for 1..5)
-    "intelligence": ("how deeply you reason", [
-        "You think shallowly: you react to the last thing said and often miss contradictions.",
-        "You reason simply: you notice obvious lies but rarely track the whole game.",
-        "You reason soundly: you track claims and votes and spot most contradictions.",
-        "You reason sharply: you cross-check every claim, vote and night result against each other.",
-        "You reason like a master: you model what each player knows and why they act, several steps ahead.",
-    ]),
     "aggression": ("how hard you push", [
         "You almost never accuse anyone directly.",
         "You accuse only when the evidence is clear.",
@@ -64,7 +61,9 @@ class Profile:
     persona: str = ""
     style: str = ""
     quirks: list[str] = field(default_factory=list)
-    intelligence: int = 3
+    flaws: list[str] = field(default_factory=list)   # reasoning habits that cost them, played honestly
+    intelligence: int = 3   # capability: thinking effort + helper tools, never described in the prompt
+    effort: str | None = None   # pins thinking effort (low..max) instead of deriving it from intelligence
     aggression: int = 3
     deception: int = 3
     trust: int = 3
@@ -78,10 +77,13 @@ class Profile:
     def from_dict(cls, d: dict) -> "Profile":
         known = {k: v for k, v in d.items() if k in cls.__dataclass_fields__}
         p = cls(**known)
-        for attr in SCALES:
+        for attr in ("intelligence", *SCALES):
             v = getattr(p, attr)
             if not (isinstance(v, int) and 1 <= v <= 5):
                 raise ValueError(f"profile {p.id}: {attr} must be an integer 1-5, got {v!r}")
+        from .intelligence import EFFORTS
+        if p.effort is not None and p.effort not in EFFORTS:
+            raise ValueError(f"profile {p.id}: effort must be one of {', '.join(EFFORTS)}, got {p.effort!r}")
         return p
 
     def describe(self) -> str:
@@ -92,6 +94,10 @@ class Profile:
             lines.append("How you talk: " + self.style.strip())
         for q in self.quirks:
             lines.append("Quirk: " + q)
+        if self.flaws:
+            lines.append("Your flaws. They are part of who you are: let them shape your reasoning even when"
+                         " they cost your side, and never mention them:")
+            lines += [f"- {f}" for f in self.flaws]
         for attr, (_, words) in SCALES.items():
             lines.append(words[getattr(self, attr) - 1])
         lines.append("Stay in character in everything you say, but play to win for your side.")

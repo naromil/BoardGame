@@ -13,6 +13,7 @@ import random
 import re
 from dataclasses import dataclass, field
 
+from .intelligence import effort_for
 from .profiles import Profile
 from .providers import Provider, ProviderError, Request
 
@@ -31,6 +32,7 @@ class Player:
     seat: int
     name: str
     is_human: bool = False
+    intelligence: int | None = None   # unlocks a game's helper tools; None = no aids
 
     def decide(self, rules: str, view: str, task: str, fields: list[str], choices: list | None) -> Decision:
         raise NotImplementedError
@@ -94,6 +96,14 @@ class AIPlayer(Player):
     def name(self) -> str:
         return self.profile.name
 
+    @property
+    def intelligence(self) -> int:
+        return self.profile.intelligence
+
+    @property
+    def effort(self) -> str | None:
+        return self.profile.effort or effort_for(self.profile.intelligence)
+
     def system_prompt(self, rules: str) -> str:
         return "\n\n".join([
             rules.strip(),
@@ -111,7 +121,7 @@ class AIPlayer(Player):
             shown = ["null" if c is None else c for c in choices]
             prompt += f"\nAllowed values for \"choice\": {json.dumps(shown, ensure_ascii=False)}"
         req = Request(system=self.system_prompt(rules), prompt=prompt, fields=fields, choices=choices,
-                      temperature=self.profile.temperature)
+                      temperature=self.profile.temperature, effort=self.effort)
         error = ""
         raw = ""
         for _ in range(2):
@@ -142,6 +152,7 @@ class HumanPlayer(Player):
     seat: int
     name: str = "You"
     is_human: bool = True
+    intelligence: int | None = None   # set in the lineup to give yourself the game's aids
     shown: int = 0   # how many lines of the log were already printed
 
     def decide(self, rules, view, task, fields, choices) -> Decision:

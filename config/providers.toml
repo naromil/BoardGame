@@ -3,6 +3,11 @@
 #   type = "openai"      any OpenAI-compatible endpoint
 #   type = "claude-cli"  headless Claude Code (`claude -p`) on your Claude login
 #   type = "mock"        free random player, for dry runs and tests
+#
+# Thinking effort comes from each player's intelligence (1-5 → low, medium, high, xhigh, max).
+# claude-cli passes it as --effort. For openai endpoints:
+#   effort_style = "openrouter" | "openai" | "none"   how the endpoint takes it (clamped to low/medium/high)
+#   model_by_effort = { low = "...", xhigh = "..." }  switch model by effort (nearest lower entry wins)
 
 [deepseek]
 type = "openai"
@@ -10,6 +15,8 @@ base_url = "https://api.deepseek.com/v1"
 api_key_env = "DEEPSEEK_API_KEY"
 model = "deepseek-chat"
 temperature = 0.9
+max_tokens = 4000
+model_by_effort = { low = "deepseek-chat", xhigh = "deepseek-reasoner" }   # intelligence 4-5 reason first
 
 [deepseek-reasoner]
 type = "openai"
@@ -24,6 +31,7 @@ base_url = "https://openrouter.ai/api/v1"
 api_key_env = "OPENROUTER_API_KEY"
 model = "deepseek/deepseek-chat"   # any OpenRouter model id; a profile or seat can override it
 headers = { "X-Title" = "BoardGame" }
+effort_style = "openrouter"   # only reasoning models use it
 
 [claude]
 type = "claude-cli"
