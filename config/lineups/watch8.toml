@@ -1,0 +1,27 @@
+description = "All eight AI profiles, 8-player board (2 wolves), you watch"
+game = "werewolf"
+language = "zh"              # speech language: zh | en
+default_provider = "deepseek"
+
+[options]
+preset = "std8"              # 2 wolves, 3 villagers, seer, witch, hunter
+sheriff = true
+max_days = 20
+
+# Seat order = seat numbers. Per seat: profile, and optionally provider, model, name.
+[[seats]]
+profile = "ada"
+[[seats]]
+profile = "bram"
+[[seats]]
+profile = "cleo"
+[[seats]]
+profile = "dov"
+[[seats]]
+profile = "eli"
+[[seats]]
+profile = "faye"
+[[seats]]
+profile = "gus"
+[[seats]]
+profile = "hana"

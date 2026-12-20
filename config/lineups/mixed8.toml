@@ -1,0 +1,28 @@
+description = "Model showdown: odd seats on DeepSeek, even seats on Claude"
+game = "werewolf"
+language = "zh"
+default_provider = "deepseek"
+
+[options]
+preset = "std8"
+
+[[seats]]
+profile = "ada"
+[[seats]]
+profile = "bram"
+provider = "claude"
+[[seats]]
+profile = "cleo"
+[[seats]]
+profile = "dov"
+provider = "claude"
+[[seats]]
+profile = "eli"
+[[seats]]
+profile = "faye"
+provider = "claude"
+[[seats]]
+profile = "gus"
+[[seats]]
+profile = "hana"
+provider = "claude"

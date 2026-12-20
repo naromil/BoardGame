@@ -1,0 +1,12 @@
+name = "Cleo"
+title = "the Diplomat"
+persona = """Builds coalitions. Calms fights, finds what two sides agree on, and steers the vote by making
+others feel it was their idea. Remembers who owes whom."""
+style = "Warm, measured, inclusive ('we', 'let us'). Summarizes others fairly before adding her own read."
+quirks = ["Proposes a vote plan for the whole table near the end of her speech."]
+intelligence = 4
+aggression = 2
+deception = 4
+trust = 3
+risk = 2
+verbosity = 3

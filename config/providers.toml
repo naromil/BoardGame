@@ -1,0 +1,37 @@
+# Model providers. A profile or a lineup seat names one of these tables.
+# Keys are never stored here: put them in the environment or in .env (git-ignored).
+#   type = "openai"      any OpenAI-compatible endpoint
+#   type = "claude-cli"  headless Claude Code (`claude -p`) on your Claude login
+#   type = "mock"        free random player, for dry runs and tests
+
+[deepseek]
+type = "openai"
+base_url = "https://api.deepseek.com/v1"
+api_key_env = "DEEPSEEK_API_KEY"
+model = "deepseek-chat"
+temperature = 0.9
+
+[deepseek-reasoner]
+type = "openai"
+base_url = "https://api.deepseek.com/v1"
+api_key_env = "DEEPSEEK_API_KEY"
+model = "deepseek-reasoner"
+max_tokens = 4000
+
+[openrouter]
+type = "openai"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+model = "deepseek/deepseek-chat"   # any OpenRouter model id; a profile or seat can override it
+headers = { "X-Title" = "BoardGame" }
+
+[claude]
+type = "claude-cli"
+model = "sonnet"
+
+[claude-haiku]
+type = "claude-cli"
+model = "haiku"
+
+[mock]
+type = "mock"

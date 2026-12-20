@@ -1,0 +1,176 @@
+"""Model providers: anything that turns (system, prompt) into text.
+
+A provider is built from one table in config/providers.toml. Three kinds:
+  openai      any OpenAI-compatible chat endpoint (DeepSeek, OpenRouter, ...)
+  claude-cli  headless Claude Code (`claude -p`), using your Claude login
+  mock        offline random player, for tests and dry runs
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import shutil
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Request:
+    """One decision asked of a model.
+
+    `choices` lists the allowed values of the answer's "choice" field (None when
+    the task has no choice); `fields` names the JSON keys the answer must hold.
+    Real providers only see `system` and `prompt`; the mock reads the rest.
+    """
+
+    system: str
+    prompt: str
+    fields: list[str]
+    choices: list | None = None
+    temperature: float | None = None
+
+
+class ProviderError(RuntimeError):
+    pass
+
+
+class Provider:
+    name: str
+
+    def complete(self, req: Request) -> str:  # pragma: no cover - interface
+        raise NotImplementedError
+
+
+@dataclass
+class OpenAICompatible(Provider):
+    name: str
+    base_url: str
+    model: str
+    api_key_env: str | None = None
+    temperature: float = 0.8
+    max_tokens: int = 800
+    timeout: float = 120
+    extra_headers: dict = field(default_factory=dict)
+
+    def complete(self, req: Request) -> str:
+        key = os.environ.get(self.api_key_env or "", "")
+        if self.api_key_env and not key:
+            raise ProviderError(f"{self.name}: environment variable {self.api_key_env} is not set (put it in .env)")
+        body = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": req.system},
+                {"role": "user", "content": req.prompt},
+            ],
+            "temperature": req.temperature if req.temperature is not None else self.temperature,
+            "max_tokens": self.max_tokens,
+        }
+        headers = {"Content-Type": "application/json", **self.extra_headers}
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        url = self.base_url.rstrip("/") + "/chat/completions"
+        data = json.dumps(body).encode()
+        for attempt in range(3):
+            try:
+                r = urllib.request.Request(url, data=data, headers=headers, method="POST")
+                with urllib.request.urlopen(r, timeout=self.timeout) as resp:
+                    out = json.load(resp)
+                return out["choices"][0]["message"]["content"] or ""
+            except urllib.error.HTTPError as e:
+                detail = e.read().decode(errors="replace")[:300]
+                if e.code in (429, 500, 502, 503, 504) and attempt < 2:
+                    time.sleep(2 * (attempt + 1))
+                    continue
+                raise ProviderError(f"{self.name}: HTTP {e.code}: {detail}") from e
+            except (urllib.error.URLError, TimeoutError) as e:
+                if attempt < 2:
+                    time.sleep(2 * (attempt + 1))
+                    continue
+                raise ProviderError(f"{self.name}: {e}") from e
+        raise ProviderError(f"{self.name}: no answer")
+
+
+@dataclass
+class ClaudeCLI(Provider):
+    """Headless Claude Code. No tools, no session saved, no user settings or MCP."""
+
+    name: str
+    model: str = "sonnet"
+    binary: str = "claude"
+    timeout: float = 300
+
+    def complete(self, req: Request) -> str:
+        exe = shutil.which(self.binary)
+        if not exe:
+            raise ProviderError(f"{self.name}: `{self.binary}` not found on PATH")
+        cmd = [
+            exe, "-p",
+            "--model", self.model,
+            "--system-prompt", req.system,
+            "--tools", "",
+            "--no-session-persistence",
+            "--setting-sources", "",
+            "--strict-mcp-config",
+            "--output-format", "json",
+        ]
+        try:
+            p = subprocess.run(cmd, input=req.prompt, capture_output=True, text=True, timeout=self.timeout)
+        except subprocess.TimeoutExpired as e:
+            raise ProviderError(f"{self.name}: timed out") from e
+        if p.returncode != 0:
+            raise ProviderError(f"{self.name}: exit {p.returncode}: {(p.stderr or p.stdout)[:300]}")
+        try:
+            out = json.loads(p.stdout)
+        except json.JSONDecodeError as e:
+            raise ProviderError(f"{self.name}: unreadable output: {p.stdout[:300]}") from e
+        if out.get("is_error"):
+            raise ProviderError(f"{self.name}: {out.get('result', '')[:300]}")
+        return out.get("result", "")
+
+
+@dataclass
+class Mock(Provider):
+    """Answers at random from the allowed choices. Deterministic given a seed."""
+
+    name: str = "mock"
+    seed: int | None = None
+
+    def __post_init__(self):
+        self.rng = random.Random(self.seed)
+
+    def complete(self, req: Request) -> str:
+        ans: dict = {}
+        for f in req.fields:
+            if f == "choice":
+                ans[f] = self.rng.choice(req.choices) if req.choices else None
+            elif f == "thought":
+                ans[f] = "(mock thought)"
+            else:
+                ans[f] = f"(mock {f} #{self.rng.randint(100, 999)})"
+        return json.dumps(ans, ensure_ascii=False)
+
+
+def build_provider(name: str, spec: dict) -> Provider:
+    kind = spec.get("type")
+    if kind == "openai":
+        return OpenAICompatible(
+            name=name,
+            base_url=spec["base_url"],
+            model=spec["model"],
+            api_key_env=spec.get("api_key_env"),
+            temperature=spec.get("temperature", 0.8),
+            max_tokens=spec.get("max_tokens", 800),
+            timeout=spec.get("timeout", 120),
+            extra_headers=spec.get("headers", {}),
+        )
+    if kind == "claude-cli":
+        return ClaudeCLI(name=name, model=spec.get("model", "sonnet"), binary=spec.get("binary", "claude"),
+                         timeout=spec.get("timeout", 300))
+    if kind == "mock":
+        return Mock(name=name, seed=spec.get("seed"))
+    raise ValueError(f"provider {name!r}: unknown type {kind!r} (openai | claude-cli | mock)")
