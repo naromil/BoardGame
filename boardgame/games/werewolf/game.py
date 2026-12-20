@@ -375,7 +375,7 @@ class Werewolf:
             self.public(f"[Day {n}] The badge is lost (no sheriff).", "day")
             return
         self.sheriff = winner
-        self.public(f"[Day {n}] {self.L(winner)} becomes sheriff.", "day")
+        self.public(f"[Day {n}] {self.L(winner)} becomes sheriff.", "day", sheriff=winner)
 
     def on_death(self, s: int, cause: str):
         if self.role[s] == HUNTER and cause != "poison":
@@ -397,4 +397,5 @@ class Werewolf:
                          ["thought", "choice"], opts)
             self.sheriff = d.choice
             self.public(f"[{self.when()}] {self.L(s)} " + (f"passes the badge to {self.L(d.choice)}."
-                                                            if d.choice else "tears up the badge."), "day")
+                                                            if d.choice else "tears up the badge."), "day",
+                        sheriff=d.choice)

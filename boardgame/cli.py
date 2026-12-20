@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
-import time
 
 from . import config
 from .games import GAMES, get_game
-from .narrator import Narrator
 
 
 def cmd_list(_args) -> int:
@@ -35,30 +33,20 @@ def cmd_list(_args) -> int:
 
 
 def cmd_play(args) -> int:
-    lineup = config.load_lineup(args.lineup)
-    if args.lang:
-        lineup["language"] = args.lang
-    seed = args.seed if args.seed is not None else int(time.time())
-    players = config.seat_players(lineup, provider_override=args.provider, seed=seed)
-    has_human = any(p.is_human for p in players)
-    log_dir = config.ROOT / "logs"
-    log_dir.mkdir(exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    log_path = log_dir / f"{stamp}-{lineup.get('game')}-{seed}.jsonl"
-    narr = Narrator(log_path, reveal=not has_human, thoughts=args.thoughts, quiet=args.quiet)
-    narr.event("start", {"lineup": args.lineup, "seed": seed, "options": lineup.get("options", {}),
-                         "seats": [{"seat": p.seat, "name": p.name, "human": p.is_human,
-                                    "provider": getattr(getattr(p, "provider", None), "name", None)}
-                                   for p in players]},
-               f"Seed {seed} · log {log_path.relative_to(config.ROOT)}")
-    game = get_game(lineup["game"]).Game(players, lineup.get("options", {}), narr, seed=seed)
-    try:
-        result = game.run()
-    finally:
-        narr.close()
+    from . import session
+
+    s = session.create(args.lineup, provider=args.provider, seed=args.seed, lang=args.lang,
+                       thoughts=args.thoughts, quiet=args.quiet)
+    result = s.run()
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
     return 0
+
+
+def cmd_gui(args) -> int:
+    from .web.server import serve
+
+    return serve(port=args.port, open_browser=not args.no_open, idle_timeout=args.idle_timeout)
 
 
 def main(argv=None) -> int:
@@ -74,6 +62,12 @@ def main(argv=None) -> int:
     p.add_argument("--quiet", action="store_true", help="print nothing; still writes the log")
     p.add_argument("--json", action="store_true", help="print the result as JSON at the end")
     p.set_defaults(fn=cmd_play)
+    g = sub.add_parser("gui", help="open the table in your browser (local server)")
+    g.add_argument("--port", type=int, default=8767)
+    g.add_argument("--no-open", action="store_true", help="don't open a browser")
+    g.add_argument("--idle-timeout", type=float, default=300,
+                   help="stop after this many seconds with no requests and no game running (0 = never)")
+    g.set_defaults(fn=cmd_gui)
     args = ap.parse_args(argv)
     try:
         return args.fn(args)

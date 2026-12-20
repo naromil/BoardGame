@@ -63,7 +63,8 @@ def load_lineup(name: str) -> dict:
     return tomllib.loads(find_lineup(name).read_text())
 
 
-def seat_players(lineup: dict, *, provider_override: str | None = None, seed: int | None = None) -> list[Player]:
+def seat_players(lineup: dict, *, provider_override: str | None = None, seed: int | None = None,
+                 human_factory=None) -> list[Player]:
     """Build the players of a lineup, in seat order (seat numbers start at 1)."""
     load_env()
     specs = load_providers()
@@ -95,7 +96,8 @@ def seat_players(lineup: dict, *, provider_override: str | None = None, seed: in
         raise ValueError("lineup has no [[seats]]")
     for i, s in enumerate(seats, start=1):
         if s.get("human"):
-            players.append(HumanPlayer(seat=i, name=s.get("name", "You"), intelligence=s.get("intelligence")))
+            make = human_factory or HumanPlayer
+            players.append(make(seat=i, name=s.get("name", "You"), intelligence=s.get("intelligence")))
             continue
         pid = s.get("profile")
         if pid not in profiles:

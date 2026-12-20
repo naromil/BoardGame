@@ -80,9 +80,13 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(len(players), len(lineup["seats"]))
 
     def test_cli_mock_game_runs(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from boardgame import session
         from boardgame.cli import main
         buf = io.StringIO()
-        with redirect_stdout(buf):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(session, "LOGS", Path(tmp)), redirect_stdout(buf):
             self.assertEqual(main(["play", "watch8", "--provider", "mock", "--seed", "5", "--lang", "en"]), 0)
         self.assertIn("Game over", buf.getvalue())
 

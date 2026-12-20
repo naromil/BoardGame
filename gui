@@ -1,0 +1,5 @@
+#!/bin/sh
+# Open the table in your browser (starts its server, or reuses the running one).
+# Stops after 5 idle minutes once no game is running.
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cd "$here" && exec python3 -m boardgame gui "$@"

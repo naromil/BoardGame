@@ -12,7 +12,22 @@ them can be swapped:
 
 Python 3.11+ standard library only; no install step.
 
-## Run
+## The Table (GUI)
+
+```sh
+./gui            # or "The Table" in the app menu after ./install.sh
+```
+
+A local page (http://127.0.0.1:8767/) for everything. **Games** starts a game
+and lists past ones. A game page shows the round table (roles, deaths, sheriff,
+the speaker, and vote arrows), the feed with private thoughts, and a scrubber
+to replay any moment (←/→ step; `#/game/<id>/<step>` links to one moment). With a
+human seat you answer your turns there, and roles and thoughts stay hidden until
+the game ends. **Lineups**, **Profiles** and **Providers** edit the config files
+(saving rewrites the TOML and drops its comments); keys are written to `.env`.
+The server stops after 5 idle minutes, but never while a game is running.
+
+## Run (CLI)
 
 ```sh
 ./bg list                                  # games, providers (and missing keys), profiles, lineups
