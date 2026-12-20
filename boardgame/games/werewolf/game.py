@@ -337,7 +337,7 @@ class Werewolf:
         n = self.day
         alive = sorted(self.alive)
         self.public(f"[Day {n}] Sheriff election (警长竞选). Who runs?", "day")
-        runs = self.ask_many(alive, lambda s: ("Do you run for sheriff? Running lets you speak first and claim "
+        runs = self.ask_many(alive, lambda s: ("Do you run for sheriff? (Last night's deaths are announced after the election.) Running lets you speak first and claim "
                                                "a role early; the badge gives a 1.5 vote.", ["thought", "choice"],
                                                ["run", "stay"]))
         cands = [s for s, d in sorted(runs.items()) if d.choice == "run"]
@@ -346,7 +346,8 @@ class Werewolf:
             return
         self.public(f"[Day {n}] Running for sheriff: " + ", ".join(self.L(c) for c in cands) + ".", "day")
         for c in cands:
-            self.speak(c, "Give your sheriff campaign speech (警上发言).", "(campaign)")
+            self.speak(c, "Give your sheriff campaign speech (警上发言). Last night's deaths are not announced yet: "
+                           "the table only knows what has been said aloud.", "(campaign)")
         voters = [s for s in alive if s not in cands]
         if len(cands) == 1:
             winner = cands[0]
