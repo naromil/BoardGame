@@ -181,9 +181,8 @@ async function pageGame(id, startAt) {
       h("div", {class: "scrub"}, playBtn, range, pos),
       h("div", {class: "toggles"},
         h("label", {}, godBox, "God view"), h("label", {}, thBox, "Thoughts"),
-        h("span", {class: "spacer"}), stopBtn, delBtn),
-      turn),
-    h("section", {}, feed)));
+        h("span", {class: "spacer"}), stopBtn, delBtn)),
+    h("section", {}, feed, turn)));
   $main.append(root);
 
   godBox.addEventListener("change", () => { G.god = godBox.checked; paintAll(); });
@@ -412,7 +411,8 @@ async function pageGame(id, startAt) {
       h("details", {}, h("summary", {text: "What you know"}), h("pre", {text: (status || "").trim()}),
         h("pre", {text: (log || "").trim()})),
       choiceBtns, speech, h("div", {class: "btns"}, send)));
-    speech?.focus();
+    turn.scrollIntoView({block: "nearest", behavior: "smooth"});
+    speech?.focus({preventScroll: true});
   }
 
   async function poll() {
