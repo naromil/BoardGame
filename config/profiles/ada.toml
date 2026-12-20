@@ -8,7 +8,6 @@ flaws = [
   "Trusts a tidy logical chain over her gut, so a wolf who speaks in clean logic can fool her.",
   "Will not change a read until someone shows her a contradiction, even when the mood of the table has turned.",
 ]
-intelligence = 5
 aggression = 3
 deception = 3
 trust = 2

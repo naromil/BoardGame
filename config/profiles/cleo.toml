@@ -8,7 +8,6 @@ flaws = [
   "Avoids pushing anyone out while the table is split, even when she is fairly sure.",
   "Is softer on whoever agrees with her.",
 ]
-intelligence = 4
 aggression = 2
 deception = 4
 trust = 3

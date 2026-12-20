@@ -5,6 +5,8 @@
   config/lineups/*.toml      a saved table: game, options, and who sits where
 
 Provider resolution for a seat: seat.provider > profile.provider > lineup.default_provider.
+Intelligence for a seat: seat.intelligence > lineup.intelligence > 3; "auto" follows
+the human player's results (difficulty.py). A seat's `effort` pins its thinking level.
 API keys never live in these files: they come from the environment or from a
 git-ignored .env at the repo root.
 """
@@ -17,6 +19,7 @@ import tomllib
 from dataclasses import replace
 from pathlib import Path
 
+from .intelligence import DEFAULT_INTELLIGENCE, EFFORTS, check_intelligence
 from .players import AIPlayer, HumanPlayer, Player
 from .profiles import Profile
 from .providers import Provider, build_provider
@@ -72,6 +75,7 @@ def seat_players(lineup: dict, *, provider_override: str | None = None, seed: in
     cache: dict[tuple, Provider] = {}
     rng = random.Random(seed)
     language = lineup.get("language", "zh")
+    default_int = check_intelligence(lineup.get("intelligence"), "lineup") or DEFAULT_INTELLIGENCE
 
     def provider_for(name: str, model: str | None) -> Provider:
         if name not in specs:
@@ -97,21 +101,29 @@ def seat_players(lineup: dict, *, provider_override: str | None = None, seed: in
     for i, s in enumerate(seats, start=1):
         if s.get("human"):
             make = human_factory or HumanPlayer
-            players.append(make(seat=i, name=s.get("name", "You"), intelligence=s.get("intelligence")))
+            players.append(make(seat=i, name=s.get("name", "You"),
+                                intelligence=check_intelligence(s.get("intelligence"), f"seat {i}", allow_auto=False)))
             continue
         pid = s.get("profile")
         if pid not in profiles:
             raise KeyError(f"seat {i}: profile {pid!r} not in config/profiles/")
         prof = profiles[pid]
-        for key in ("name", "intelligence", "effort"):   # per-seat overrides of the profile
-            if s.get(key) is not None:
-                prof = replace(prof, **{key: s[key]})
+        if s.get("name"):
+            prof = replace(prof, name=s["name"])
+        intel = check_intelligence(s.get("intelligence"), f"seat {i}") or default_int
+        auto = intel == "auto"
+        if auto:
+            from . import difficulty
+            intel = difficulty.intelligence(lineup.get("game", ""))
+        effort = s.get("effort")
+        if effort is not None and effort not in EFFORTS:
+            raise ValueError(f"seat {i}: effort must be one of {', '.join(EFFORTS)}, got {effort!r}")
         pname = provider_override or s.get("provider") or prof.provider or lineup.get("default_provider")
         if not pname:
             raise ValueError(f"seat {i} ({pid}): no provider set on seat, profile or lineup")
         model = None if provider_override else (s.get("model") or prof.model)
         players.append(AIPlayer(seat=i, profile=prof, provider=provider_for(pname, model), language=language,
-                                rng=random.Random(rng.random())))
+                                rng=random.Random(rng.random()), intelligence=intel, effort_pin=effort, auto=auto))
     names = [p.name for p in players]
     dupes = {n for n in names if names.count(n) > 1}
     if dupes:

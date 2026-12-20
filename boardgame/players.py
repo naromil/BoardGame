@@ -13,7 +13,7 @@ import random
 import re
 from dataclasses import dataclass, field
 
-from .intelligence import effort_for
+from .intelligence import DEFAULT_INTELLIGENCE
 from .profiles import Profile
 from .providers import Provider, ProviderError, Request
 
@@ -26,6 +26,7 @@ class Decision:
     raw: str = ""
     fallback: bool = False   # True when the answer was unusable and a random legal one was used
     error: str = ""
+    data: dict = field(default_factory=dict)   # the whole answer, for fields beyond speech/choice/thought
 
 
 class Player:
@@ -33,6 +34,7 @@ class Player:
     name: str
     is_human: bool = False
     intelligence: int | None = None   # unlocks a game's helper tools; None = no aids
+    auto: bool = False                # intelligence followed the human's results (difficulty.py)
 
     def decide(self, rules: str, view: str, task: str, fields: list[str], choices: list | None) -> Decision:
         raise NotImplementedError
@@ -91,18 +93,17 @@ class AIPlayer(Player):
     language: str = "zh"
     rng: random.Random = field(default_factory=random.Random)
     is_human: bool = False
+    intelligence: int = DEFAULT_INTELLIGENCE   # from the lineup seat (or "auto", resolved before seating)
+    effort_pin: str | None = None              # a seat's `effort`, instead of the provider's thinking table
+    auto: bool = False                         # intelligence came from "auto" (difficulty.py)
 
     @property
     def name(self) -> str:
         return self.profile.name
 
     @property
-    def intelligence(self) -> int:
-        return self.profile.intelligence
-
-    @property
     def effort(self) -> str | None:
-        return self.profile.effort or effort_for(self.profile.intelligence)
+        return self.effort_pin or self.provider.effort_for(self.intelligence)
 
     def system_prompt(self, rules: str) -> str:
         return "\n\n".join([
@@ -129,7 +130,7 @@ class AIPlayer(Player):
                 raw = self.provider.complete(req)
                 obj = parse_json_answer(raw)
                 d = Decision(speech=str(obj.get("speech") or "").strip(), thought=str(obj.get("thought") or "").strip(),
-                             raw=raw)
+                             raw=raw, data=obj)
                 if choices is not None:
                     c = match_choice(obj.get("choice"), choices)
                     if c is _missing:
@@ -167,6 +168,8 @@ class HumanPlayer(Player):
         d = Decision()
         if "speech" in fields:
             d.speech = input("  say> ").strip()
+        if "claim" in fields:
+            d.data["claim"] = input("  claim (blank = none; e.g. seer 5:wolf 2:good · witch saved 3)> ").strip() or None
         if choices is not None:
             shown = ["none" if c is None else str(c) for c in choices]
             while True:

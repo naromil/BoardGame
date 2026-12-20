@@ -42,6 +42,11 @@ class ProviderError(RuntimeError):
 
 class Provider:
     name: str
+    thinking: list[str] | None = None   # intelligence 1-5 → thinking level, from providers.toml
+
+    def effort_for(self, intelligence: int | None) -> str | None:
+        from .intelligence import effort_for
+        return effort_for(intelligence, self.thinking)
 
     def complete(self, req: Request) -> str:  # pragma: no cover - interface
         raise NotImplementedError
@@ -172,8 +177,12 @@ class Mock(Provider):
     def complete(self, req: Request) -> str:
         ans: dict = {}
         for f in req.fields:
-            if f == "choice":
+            if f == "choice" and req.choices == ["speak", "explode"]:
+                ans[f] = "explode" if self.rng.random() < 0.05 else "speak"   # a rare 自爆, so dry runs last
+            elif f == "choice":
                 ans[f] = self.rng.choice(req.choices) if req.choices else None
+            elif f == "claim":
+                ans[f] = None
             elif f == "thought":
                 ans[f] = "(mock thought)"
             else:
@@ -182,6 +191,14 @@ class Mock(Provider):
 
 
 def build_provider(name: str, spec: dict) -> Provider:
+    from .intelligence import check_thinking
+    thinking = check_thinking(spec.get("thinking"), f"provider {name!r}")
+    p = _build(name, spec)
+    p.thinking = thinking
+    return p
+
+
+def _build(name: str, spec: dict) -> Provider:
     kind = spec.get("type")
     if kind == "openai":
         return OpenAICompatible(

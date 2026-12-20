@@ -20,7 +20,8 @@ from urllib.parse import parse_qs, urlparse
 
 from .. import config, session, tomlw
 from ..games import GAMES, get_game
-from ..intelligence import EFFORTS
+from .. import difficulty
+from ..intelligence import EFFORTS, THINKING
 from ..narrator import GameStopped
 from ..players import Decision, Player
 from ..profiles import SCALES, Profile
@@ -66,7 +67,7 @@ class WebHuman(Player):
                     continue
         finally:
             self.desk.pending = None
-        d = Decision(speech=str(ans.get("speech") or "").strip())
+        d = Decision(speech=str(ans.get("speech") or "").strip(), data={"claim": ans.get("claim") or None})
         if choices is not None:
             c = ans.get("choice")
             d.choice = c if c in choices else (None if None in choices else choices[0])
@@ -167,8 +168,8 @@ def clean(d: dict) -> dict:
     return out
 
 
-PROFILE_ORDER = ["name", "title", "persona", "style", "quirks", "flaws", "intelligence", "effort",
-                 *SCALES.keys(), "provider", "model", "temperature"]
+PROFILE_ORDER = ["name", "title", "persona", "style", "quirks", "flaws", *SCALES.keys(), "provider", "model",
+                 "temperature"]
 
 
 def save_profile(pid: str, body: dict):
@@ -181,7 +182,8 @@ def save_profile(pid: str, body: dict):
 
 
 def save_lineup(name: str, body: dict):
-    body = clean({k: body.get(k) for k in ("description", "game", "language", "default_provider", "options", "seats")})
+    body = clean({k: body.get(k) for k in ("description", "game", "language", "default_provider", "intelligence", "options",
+                                          "seats")})
     get_game(body.get("game", ""))
     seats = body.get("seats") or []
     if not seats:
@@ -216,7 +218,8 @@ Keys are never stored here: they live in .env (git-ignored), set from the GUI's 
   type = "openai"      any OpenAI-compatible endpoint
   type = "claude-cli"  headless Claude Code (`claude -p`) on your Claude login
   type = "mock"        free random player, for dry runs and tests
-Thinking effort comes from each player's intelligence (1-5 → low, medium, high, xhigh, max).
+Thinking comes from each seat's intelligence (1-5) through the provider's `thinking` list
+  (default low, medium, high, xhigh, max; "none" sends nothing).
   effort_style = "openrouter" | "openai" | "none"   how an openai endpoint takes it
   model_by_effort = { low = "...", xhigh = "..." }  switch model by effort (nearest lower entry wins)
 Saved by the GUI."""
@@ -261,7 +264,8 @@ def meta() -> dict:
     for g in GAMES:
         mod = get_game(g)
         games[g] = {"description": mod.DESCRIPTION, "presets": getattr(mod, "PRESETS", {})}
-    return {"games": games, "efforts": EFFORTS, "scales": {k: v[0] for k, v in SCALES.items()},
+    return {"games": games, "efforts": EFFORTS, "thinking": THINKING, "difficulty": difficulty.summary(),
+            "scales": {k: v[0] for k, v in SCALES.items()},
             "scale_words": {k: v[1] for k, v in SCALES.items()}}
 
 

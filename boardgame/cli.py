@@ -23,12 +23,18 @@ def cmd_list(_args) -> int:
         print(f"  {name:12} {spec.get('type'):10} {spec.get('model', '')}{state}")
     print("\nProfiles (config/profiles/):")
     for p in config.load_profiles().values():
-        stats = " ".join(f"{a[:3]}{getattr(p, a)}" for a in ("intelligence", "aggression", "deception", "trust", "risk"))
+        stats = " ".join(f"{a[:3]}{getattr(p, a)}" for a in ("aggression", "deception", "trust", "risk"))
         print(f"  {p.id:8} {p.name:6} {p.title:26} {stats}  → {p.provider or '-'}")
     print("\nLineups (config/lineups/):")
     for f in sorted((config.CONFIG / "lineups").glob("*.toml")):
         d = config.load_lineup(str(f))
         print(f"  {f.stem:14} {d.get('game')} · {len(d.get('seats', []))} seats · {d.get('description', '')}")
+    from . import difficulty
+    auto = difficulty.summary()
+    if auto:
+        print("\nAuto intelligence (state/difficulty.json):")
+        for g, a in auto.items():
+            print(f"  {g:10} level {a['level']:g} → plays at {a['intelligence']} · you won {a['human_wins']} of {a['games']}")
     return 0
 
 

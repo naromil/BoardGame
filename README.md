@@ -51,7 +51,8 @@ JSONL log, every decision and private thought included, to `logs/`.
 
 Each profile has `name`, `title`, `persona`, `style`, `quirks`, `flaws`, five
 1–5 personality scales (`aggression`, `deception`, `trust`, `risk`,
-`verbosity`) that become plain sentences in the prompt, and `intelligence`.
+`verbosity`) that become plain sentences in the prompt. Intelligence is not part
+of a profile: it is set per seat, so the same character can play at any strength.
 
 The eight: Ada the Analyst, Bram the Bulldozer, Cleo the Diplomat, Dov the
 Gambler, Eli the Novice, Faye the Skeptic, Gus the Quiet Watcher, Hana the
@@ -59,13 +60,20 @@ Storyteller.
 
 ## Intelligence
 
-`intelligence` (1–5) is capability. It never appears in the prompt
-(`boardgame/intelligence.py`):
+`intelligence` (1–5) is capability, set in the lineup: on a seat, or for the
+whole lineup (`intelligence = 4` at the top), else 3. It never appears in the
+prompt (`boardgame/intelligence.py`).
 
-- **Thinking effort**: 1–5 → `low`, `medium`, `high`, `xhigh`, `max`. Claude
-  gets `--effort`; OpenRouter gets `reasoning.effort`; DeepSeek switches to
-  `deepseek-reasoner` from 4 up (`model_by_effort`). A profile can pin
-  `effort`. A seat can override `intelligence` or `effort`.
+- **Auto**: `intelligence = "auto"` (lineup or seat) plays at a level that
+  follows you. After each finished game with you seated and an auto seat, the
+  level moves half a point up when your side won and down when it lost (1–5,
+  from 3), so you win about half your games. Kept in `state/difficulty.json`;
+  `./bg list` and the lineup page show it.
+- **Thinking**: each provider maps intelligence 1–5 to a thinking level with
+  `thinking = ["low", "medium", "high", "xhigh", "max"]` (the default; `"none"`
+  sends nothing). Claude gets `--effort`; OpenRouter gets `reasoning.effort`;
+  DeepSeek switches to `deepseek-reasoner` from `xhigh` (`model_by_effort`). A
+  seat can pin `effort`.
 - **Helper tools**: deterministic aids that a game computes and puts in the
   player's view. 狼人杀 (`games/werewolf/tools.py`):
 
@@ -73,13 +81,19 @@ Storyteller.
   |---|---|
   | 1 | none |
   | 2 | vote ledger, latest round only |
-  | 3 | full vote ledger |
-  | 4 | + world solver, blurred (±20 points, rounded) |
+  | 3 | full vote ledger, claim tracker |
+  | 4 | + claim contradictions, world solver blurred (±20 points, rounded) |
   | 5 | + world solver, exact, with certain wolves / certain good |
 
   The world solver brute-forces every deal of the hidden roles that fits the
   player's hard facts: own role, wolf teammates, seer results, hunter reveals,
-  and that the game hasn't ended.
+  and that the game hasn't ended. The claim tracker lists the roles and seer
+  results players declared aloud (each speech's structured `claim`, never its
+  wording) and finds contradictions: more claimants than the role has seats,
+  changed claims, checks against proven roles, more checks than nights allow
+  once deaths are counted (one living player a night), seers who disagree, and
+  what only this player knows (a 查杀 on you when you're good, a claim of your
+  own role, a teammate's fake check).
 - **Flaws** limit a player in character, for when the model is too smart:
   "Believes the first confident Seer claim he hears."
 
@@ -91,7 +105,14 @@ Storyteller.
   空刀), witch (told the target only while she holds the antidote; never saves
   herself; not both potions in one night), seer. 同守同救 kills.
 - Day 1 sheriff election before deaths are announced (night-killed players may
-  still run); 1.5 vote; sheriff speaks last; badge passed or torn on death.
+  still run); 1.5 vote; the sheriff chooses whether speeches go up or down from
+  their seat and speaks last; badge passed or torn on death.
+- 自爆 (option `self_destruct`, on by default): in any day speech a living wolf
+  may self-destruct: revealed as a wolf, dead at once with no last words, the
+  day ends with no vote. In the sheriff campaign it moves the election to the
+  next day, the second time cancels it; a sheriff takes the badge with them.
+- Speeches carry an optional `claim` (role, seer checks, a witch's save), shown
+  to the table as what was claimed.
 - First-night deaths and exiled players give last words; hunter shoots unless
   poisoned; ties go to PK speeches and a revote among the tied, a second tie
   exiles no one.

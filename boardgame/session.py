@@ -32,6 +32,7 @@ class Session:
     def run(self) -> dict | None:
         try:
             self.result = self.game.run()
+            self.adjust_difficulty()
         except GameStopped:
             self.narrator.stop.clear()
             self.narrator.event("end", {"winner": "stopped", "reason": "stopped by you"}, "Stopped.")
@@ -44,6 +45,18 @@ class Session:
             self.done = True
             self.narrator.close()
         return self.result
+
+    def adjust_difficulty(self):
+        """After a finished game with a human and "auto" seats, move the auto level (difficulty.py)."""
+        res = self.result or {}
+        humans = [p.seat for p in self.players if p.is_human]
+        if not humans or not any(getattr(p, "auto", False) for p in self.players) or "winners" not in res:
+            return
+        from . import difficulty
+        won = humans[0] in res["winners"]
+        before, after = difficulty.record(self.lineup.get("game", ""), won)
+        self.narrator.event("info", {"difficulty": {"before": before, "after": after, "human_won": won}},
+                            f"Auto intelligence: {before:g} → {after:g} ({'you won' if won else 'you lost'}).")
 
 
 def create(lineup_name: str, *, lineup: dict | None = None, provider: str | None = None, seed: int | None = None,
@@ -61,7 +74,7 @@ def create(lineup_name: str, *, lineup: dict | None = None, provider: str | None
     narr.event("start", {"lineup": lineup_name, "seed": seed, "game": lineup.get("game"),
                          "language": lineup.get("language", "zh"), "options": lineup.get("options", {}),
                          "seats": [{"seat": p.seat, "name": p.name, "human": p.is_human,
-                                    "intelligence": p.intelligence,
+                                    "intelligence": p.intelligence, "auto": getattr(p, "auto", False),
                                     "title": getattr(getattr(p, "profile", None), "title", ""),
                                     "provider": getattr(getattr(p, "provider", None), "name", None)}
                                    for p in players]},

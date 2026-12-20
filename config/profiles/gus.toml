@@ -8,7 +8,6 @@ flaws = [
   "Sometimes stays silent on a strong read because talking draws the wolves' attention.",
   "Gives too much weight to voting patterns and too little to what people say.",
 ]
-intelligence = 4
 aggression = 2
 deception = 4
 trust = 2

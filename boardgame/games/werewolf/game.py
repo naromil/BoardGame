@@ -8,8 +8,20 @@ from concurrent.futures import ThreadPoolExecutor
 
 from ...intelligence import run_tools
 from ...players import STATUS_MARK, Decision, Player
-from .tools import TOOLS
+from .tools import TOOLS, describe_claim, parse_claim
 from .rules import GODS, GUARD, HUNTER, PRESETS, ROLE_NAMES, SEER, VILLAGER, WITCH, WOLF, rules_text
+
+CLAIM_HINT = (' "claim": the role you claim aloud in this speech and any results you announce, e.g.'
+              ' {"role": "seer", "checks": {"5": "wolf", "2": "good"}} or {"role": "witch", "saved": 3};'
+              ' null if you claim nothing new. The table sees it as what you claimed; it may be a lie.')
+
+
+class Exploded(Exception):
+    """A werewolf self-destructed (自爆) during a day speech: the day ends at once."""
+
+    def __init__(self, seat: int):
+        super().__init__(seat)
+        self.seat = seat
 
 
 class GameOver(Exception):
@@ -28,9 +40,11 @@ class Werewolf:
         if len(roles) != self.n:
             raise ValueError(f"{self.n} seats but {len(roles)} roles ({options.get('preset')})")
         self.sheriff_on = options.get("sheriff", True)
+        self.self_destruct = options.get("self_destruct", True)
         self.max_days = options.get("max_days", 20)
         self.parallel = options.get("parallel", True)
-        self.rules = rules_text(roles, self.sheriff_on)
+        self.rules = rules_text(roles, self.sheriff_on, self.self_destruct)
+        self.role_counts = {r: roles.count(r) for r in set(roles)}   # the public composition
         self.rng.shuffle(roles)
         self.role = {s: roles[s - 1] for s in self.players}
         self.alive = set(self.players)
@@ -38,11 +52,15 @@ class Werewolf:
         self.antidote = self.poison = True
         self.guard_last: int | None = None
         self.sheriff: int | None = None
+        self.election_day: int | None = 1 if self.sheriff_on else None   # moves to Day 2 once if a wolf 自爆s
+        self.election_moved = False
         self.day = 0
         self.checks: dict[int, list[str]] = {}   # seer's results, for the status block
         # facts for the helper tools (tools.py)
         self.seer_facts: dict[int, dict[int, bool]] = {}   # seer → {checked seat: is wolf}
-        self.revealed: dict[int, str] = {}                 # publicly proven roles (hunter shots)
+        self.revealed: dict[int, str] = {}                 # publicly proven roles (hunter shots, 自爆)
+        self.death_day: dict[int, int] = {}                # seat → the day they died (alive on that night)
+        self.claims: dict[int, dict] = {}                  # seat → what they claimed aloud (tools.parse_claim)
         self.vote_log: list[dict] = []
         self.confirmed_alive = set(self.players)           # alive at the last check that the game goes on
         self.tool_rng = random.Random(None if seed is None else seed + 1)
@@ -119,15 +137,55 @@ class Werewolf:
             out.update({s: self.ask(s, *make(s)) for s in ais})
         return out
 
-    def speak(self, s: int, task: str, label: str = "") -> Decision:
-        d = self.ask(s, task, ["thought", "speech"])
+    def speak(self, s: int, task: str, label: str = "", explode: bool = False, campaign: bool = False) -> Decision:
+        """A speech heard by everyone. Speeches may carry a role claim; a living wolf's day speech may end in 自爆."""
+        fields, choices = ["thought", "speech", "claim"], None
+        human = self.players[s].is_human
+        task += " If you claim a role or announce results, write them in the claim box too." if human else CLAIM_HINT
+        if explode and self.self_destruct and self.role[s] == WOLF and s in self.alive:
+            fields.append("choice")
+            choices = ["speak", "explode"]
+            what = ("self-destruct (自爆) after this speech: you reveal yourself as a werewolf and die at once, with no"
+                    " last words; the day ends with no vote and night falls."
+                    + (" During the campaign it also stops the sheriff election (moved to tomorrow the first time,"
+                       " lost the second time)." if campaign else ""))
+            task += f" You may {what}" if human else f' "choice": "speak", or "explode" to {what}'
+
+        d = self.ask(s, task, fields, choices)
         speech = d.speech or "(过。)"
-        line = f"[{self.when()}] {self.L(s)}{(' ' + label) if label else ''} said: {speech}"
+        claim = parse_claim(d.data.get("claim"), set(self.players))
+        if claim:
+            self.record_claim(s, claim)
+        said = describe_claim(claim) if claim else ""
+        line = (f"[{self.when()}] {self.L(s)}{(' ' + label) if label else ''} said: {speech}"
+                + (f" [claims {said}]" if said else ""))
         for p in self.players:
             self.know[p].append(line)
-        self.narr.event("speech", {"seat": s, "label": label, "speech": speech, "thought": d.thought})
-        self.narr.say(self.tag(s) if self.narr.reveal else self.L(s), speech, d.thought, label)
+        self.narr.event("speech", {"seat": s, "label": label, "speech": speech, "thought": d.thought,
+                                   "claim": said or None})
+        self.narr.say(self.tag(s) if self.narr.reveal else self.L(s), speech + (f"  [claims {said}]" if said else ""),
+                      d.thought, label)
+        if choices and d.choice == "explode":
+            raise Exploded(s)
         return d
+
+    def record_claim(self, s: int, claim: dict):
+        c = self.claims.setdefault(s, {"role": None, "roles": [], "checks": {}, "saved": {}})
+        if claim.get("role") and claim["role"] != c["role"]:
+            c["role"] = claim["role"]
+            c["roles"].append((claim["role"], self.day))
+        for t, res in claim.get("checks", {}).items():
+            old = c["checks"].get(t)
+            if old and old[0] != res:
+                c.setdefault("flips", []).append((t, old[0], res, self.day))
+            if not old or old[0] != res:
+                c["checks"][t] = (res, self.day)
+        for t in claim.get("saved", []):
+            c["saved"].setdefault(t, self.day)
+
+    def kill(self, s: int):
+        self.alive.discard(s)
+        self.death_day.setdefault(s, self.day)
 
     def when(self) -> str:
         return f"Day {self.day}"
@@ -154,7 +212,9 @@ class Werewolf:
             msg = {"good": "Good wins", "wolves": "The werewolves win", "draw": "Draw"}[g.winner]
             self.narr.event("end", {"winner": g.winner, "reason": g.reason}, f"{msg}: {g.reason}.")
             self.narr.event("info", {}, "Roles: " + ", ".join(self.tag(s) for s in sorted(self.players)))
-            return {"winner": g.winner, "reason": g.reason, "days": self.day,
+            winners = [s for s in self.players if g.winner != "draw"
+                       and (self.role[s] == WOLF) == (g.winner == "wolves")]
+            return {"winner": g.winner, "reason": g.reason, "days": self.day, "winners": winners,
                     "roles": {s: self.role[s] for s in self.players},
                     "names": {s: self.players[s].name for s in self.players}}
 
@@ -272,43 +332,84 @@ class Werewolf:
     def daytime(self, deaths: list[tuple[int, str]]):
         n = self.day
         self.narr.heading(f"Day {n}", "day")
-        if n == 1 and self.sheriff_on:
-            self.election()
+        blew_up = False
+        if self.election_day == n:
+            try:
+                self.election()
+            except Exploded as x:
+                blew_up = True
+                self.explode(x.seat)
+                if self.election_moved:
+                    self.election_day = None
+                    self.public(f"[Day {n}] The sheriff election is called off for good: there will be no sheriff.", "day")
+                else:
+                    self.election_moved, self.election_day = True, n + 1
+                    self.public(f"[Day {n}] The sheriff election stops and moves to tomorrow.", "day")
         if deaths:
             self.public(f"[Day {n}] Last night, {' and '.join(self.L(s) for s, _ in deaths)} died.", "death",
                         dead=[s for s, _ in deaths])
         else:
             self.public(f"[Day {n}] Last night was peaceful (平安夜): no one died.", "day")
         for s, _ in deaths:
-            self.alive.discard(s)
+            self.kill(s)
         # last words and hunter shots come before the win check is final: a hunter can still shoot
         for s, cause in deaths:
             if n == 1:
                 self.speak(s, "You died last night. Give your last words (遗言).", "(last words)")
             self.on_death(s, cause)
         self.check_win()
+        if blew_up:
+            self.public(f"[Day {n}] The day ends after the 自爆: no discussion, no vote. Night falls.", "day")
+            return
 
-        order = self.speaking_order()
-        self.public(f"[Day {n}] Discussion begins. Speaking order: " + ", ".join(str(s) for s in order) + ".", "day")
-        for s in order:
-            if s in self.alive:
-                extra = " As sheriff you speak last: sum up and tell the table who to vote (归票)." if s == self.sheriff else ""
-                self.speak(s, f"Day {n} discussion: it is your turn to speak.{extra}")
-        out = self.vote(sorted(self.alive), sorted(self.alive), f"Day {n} exile vote")
+        try:
+            order = self.speaking_order()
+            self.public(f"[Day {n}] Discussion begins. Speaking order: " + ", ".join(str(s) for s in order) + ".", "day")
+            for s in order:
+                if s in self.alive:
+                    extra = " As sheriff you speak last: sum up and tell the table who to vote (归票)." if s == self.sheriff else ""
+                    self.speak(s, f"Day {n} discussion: it is your turn to speak.{extra}", explode=True)
+            out = self.vote(sorted(self.alive), sorted(self.alive), f"Day {n} exile vote")
+        except Exploded as x:
+            self.explode(x.seat)
+            self.check_win()
+            self.public(f"[Day {n}] The day ends after the 自爆: no vote. Night falls.", "day")
+            return
         if out is None:
             self.public(f"[Day {n}] No one is exiled today.", "day")
             return
         self.public(f"[Day {n}] {self.L(out)} is exiled.", "death", dead=[out])
-        self.alive.discard(out)
+        self.kill(out)
         self.speak(out, "You have been voted out. Give your last words (遗言).", "(last words)")
         self.on_death(out, "exile")
         self.check_win()
+
+    def explode(self, s: int):
+        """自爆: the wolf is revealed and dies, with no last words; a sheriff's badge goes with them."""
+        self.kill(s)
+        self.revealed[s] = WOLF
+        self.public(f"[Day {self.day}] {self.L(s)} self-destructs (自爆): a werewolf. No last words.", "death",
+                    dead=[s], exploded=s)
+        if s == self.sheriff:
+            self.sheriff = None
+            self.public(f"[Day {self.day}] The badge goes with them: there is no sheriff now.", "day", sheriff=None)
 
     def speaking_order(self) -> list[int]:
         alive = sorted(self.alive)
         if self.sheriff in self.alive:
             i = alive.index(self.sheriff)
-            return alive[i + 1:] + alive[:i] + [self.sheriff]
+            up = alive[i + 1:] + alive[:i]
+            if len(up) < 2:
+                return up + [self.sheriff]
+            down = up[::-1]
+            d = self.ask(self.sheriff, f"Day {self.day}. As sheriff you choose the speaking order, and you speak last."
+                                       f" \"up\" starts with {up[0]}号 (the seat after yours) and goes up;"
+                                       f" \"down\" starts with {down[0]}号 (the seat before yours) and goes down.",
+                         ["thought", "choice"], ["up", "down"])
+            order = down if d.choice == "down" else up
+            self.public(f"[Day {self.day}] Sheriff {self.L(self.sheriff)} starts the speeches at {order[0]}号"
+                        f" and goes {'down' if d.choice == 'down' else 'up'}.", "day")
+            return order + [self.sheriff]
         start = self.rng.randrange(len(alive))
         return alive[start:] + alive[:start]
 
@@ -342,7 +443,8 @@ class Werewolf:
             return None
         self.public(f"[{self.when()}] Tie between {', '.join(self.L(t) for t in tied)}: PK speeches.", "day")
         for t in tied:
-            self.speak(t, "You are tied in the vote. Make your PK speech to avoid being voted.", "(PK)")
+            self.speak(t, "You are tied in the vote. Make your PK speech to avoid being voted.", "(PK)", explode=True,
+                       campaign="sheriff" in label)
         others = [v for v in voters if v not in tied]
         if not others:
             return None
@@ -362,7 +464,7 @@ class Werewolf:
         self.public(f"[Day {n}] Running for sheriff: " + ", ".join(self.L(c) for c in cands) + ".", "day")
         for c in cands:
             self.speak(c, "Give your sheriff campaign speech (警上发言). Last night's deaths are not announced yet: "
-                           "the table only knows what has been said aloud.", "(campaign)")
+                           "the table only knows what has been said aloud.", "(campaign)", explode=True, campaign=True)
         voters = [s for s in alive if s not in cands]
         if len(cands) == 1:
             winner = cands[0]
@@ -388,7 +490,7 @@ class Werewolf:
                     self.narr.say(self.tag(s) if self.narr.reveal else self.L(s), d.speech, d.thought, "(hunter)")
                 self.public(f"[{self.when()}] {self.L(s)} reveals Hunter and shoots {self.L(d.choice)}."
                             + (f" They said: {d.speech}" if d.speech else ""), "death", dead=[d.choice])
-                self.alive.discard(d.choice)
+                self.kill(d.choice)
                 self.speak(d.choice, "The Hunter shot you. Give your last words (遗言).", "(last words)")
                 self.on_death(d.choice, "shot")
         if s == self.sheriff:

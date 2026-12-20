@@ -8,7 +8,6 @@ flaws = [
   "Locks onto his first suspect and treats every defence as more proof of guilt.",
   "Takes it personally when someone accuses him and goes after them next.",
 ]
-intelligence = 3
 aggression = 5
 deception = 2
 trust = 2

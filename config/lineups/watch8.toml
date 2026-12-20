@@ -8,20 +8,29 @@ preset = "std8"              # 2 wolves, 3 villagers, seer, witch, hunter
 sheriff = true
 max_days = 20
 
-# Seat order = seat numbers. Per seat: profile, and optionally provider, model, name.
+# Seat order = seat numbers. Per seat: profile, and optionally provider, model, name,
+# intelligence (1-5 or "auto", else the lineup's `intelligence`, else 3) and effort (pins thinking).
 [[seats]]
 profile = "ada"
+intelligence = 5
 [[seats]]
 profile = "bram"
+intelligence = 3
 [[seats]]
 profile = "cleo"
+intelligence = 4
 [[seats]]
 profile = "dov"
+intelligence = 4
 [[seats]]
 profile = "eli"
+intelligence = 2
 [[seats]]
 profile = "faye"
+intelligence = 3
 [[seats]]
 profile = "gus"
+intelligence = 4
 [[seats]]
 profile = "hana"
+intelligence = 3

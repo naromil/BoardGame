@@ -8,21 +8,29 @@ preset = "std8"
 
 [[seats]]
 profile = "ada"
+intelligence = 5
 [[seats]]
 profile = "bram"
+intelligence = 3
 provider = "claude"
 [[seats]]
 profile = "cleo"
+intelligence = 4
 [[seats]]
 profile = "dov"
+intelligence = 4
 provider = "claude"
 [[seats]]
 profile = "eli"
+intelligence = 2
 [[seats]]
 profile = "faye"
+intelligence = 3
 provider = "claude"
 [[seats]]
 profile = "gus"
+intelligence = 4
 [[seats]]
 profile = "hana"
+intelligence = 3
 provider = "claude"

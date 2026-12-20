@@ -8,7 +8,6 @@ flaws = [
   "Suspects whoever the table agrees is innocent, just because they agree.",
   "Dismisses role claims she cannot verify herself, true ones included.",
 ]
-intelligence = 3
 aggression = 3
 deception = 3
 trust = 1

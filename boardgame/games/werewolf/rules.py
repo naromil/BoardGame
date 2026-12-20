@@ -35,7 +35,7 @@ ROLE_RULES = {
 }
 
 
-def rules_text(roles: list[str], sheriff: bool) -> str:
+def rules_text(roles: list[str], sheriff: bool, self_destruct: bool = True) -> str:
     counts = {r: roles.count(r) for r in ROLE_NAMES if r in roles}
     comp = ", ".join(f"{n} {ROLE_NAMES[r]}" for r, n in counts.items())
     lines = [
@@ -58,7 +58,15 @@ def rules_text(roles: list[str], sheriff: bool) -> str:
         lines += [
             "- Sheriff (警长): before deaths are announced on Day 1, players may run for sheriff. Candidates speak,"
             " the non-candidates vote. The sheriff's vote counts 1.5 and the sheriff speaks last each day"
-            " (归票: they usually say who everyone should vote). A dying sheriff passes the badge or tears it up.",
+            " (归票: they usually say who everyone should vote). The sheriff chooses whether the day's speeches go up or"
+            " down from their seat. A dying sheriff passes the badge or tears it up.",
+        ]
+    if self_destruct:
+        lines += [
+            "- Self-destruct (自爆): during any day speech (campaign, discussion, PK) a living werewolf may self-destruct."
+            " They reveal as a werewolf and die at once, with no last words; the day ends with no vote and night falls."
+            + (" During the sheriff campaign it stops the election: moved to the next day the first time, lost the"
+               " second time. A sheriff who self-destructs takes the badge with them." if sheriff else ""),
         ]
     lines += [
         "",
@@ -71,5 +79,7 @@ def rules_text(roles: list[str], sheriff: bool) -> str:
         " (悍跳) and give fake checks. A Witch may reveal 银水 (the player she saved).",
         "- Anyone can lie. Werewolves must lie to survive. Good players should not lie about their role unless it clearly helps.",
         "- Refer to players by seat number, e.g. 3号.",
+        "- When a speech claims a role or announces results, also give them in the answer's \"claim\" field, so the"
+        " table has a record of who claimed what.",
     ]
     return "\n".join(lines)

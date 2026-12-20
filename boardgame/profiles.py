@@ -4,9 +4,9 @@ A profile is one TOML file in config/profiles/. Every attribute except `id`
 and `name` is optional. The 1-5 personality scales are turned into plain words
 in the system prompt (see `describe`), so any model can act them out.
 
-`intelligence` is not personality and is never put in the prompt: it sets the
-model's thinking effort and which helper tools the player gets (see
-intelligence.py). To make a player think worse in character, write `flaws`.
+Intelligence is not part of a profile: it belongs to the seat in a lineup
+(see intelligence.py), so the same character can play at any strength. To
+make a player think worse in character, write `flaws`.
 """
 
 from __future__ import annotations
@@ -62,8 +62,6 @@ class Profile:
     style: str = ""
     quirks: list[str] = field(default_factory=list)
     flaws: list[str] = field(default_factory=list)   # reasoning habits that cost them, played honestly
-    intelligence: int = 3   # capability: thinking effort + helper tools, never described in the prompt
-    effort: str | None = None   # pins thinking effort (low..max) instead of deriving it from intelligence
     aggression: int = 3
     deception: int = 3
     trust: int = 3
@@ -75,15 +73,13 @@ class Profile:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Profile":
+        # `intelligence` and `effort` lived here before 2026-12-20; they are seat settings now and are ignored
         known = {k: v for k, v in d.items() if k in cls.__dataclass_fields__}
         p = cls(**known)
-        for attr in ("intelligence", *SCALES):
+        for attr in SCALES:
             v = getattr(p, attr)
             if not (isinstance(v, int) and 1 <= v <= 5):
                 raise ValueError(f"profile {p.id}: {attr} must be an integer 1-5, got {v!r}")
-        from .intelligence import EFFORTS
-        if p.effort is not None and p.effort not in EFFORTS:
-            raise ValueError(f"profile {p.id}: effort must be one of {', '.join(EFFORTS)}, got {p.effort!r}")
         return p
 
     def describe(self) -> str:

@@ -9,7 +9,6 @@ flaws = [
   "Forgets details from earlier days and goes by the last speech.",
   "Votes with the majority when he is unsure.",
 ]
-intelligence = 2
 aggression = 1
 deception = 1
 trust = 5

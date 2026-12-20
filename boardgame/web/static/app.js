@@ -327,6 +327,7 @@ async function pageGame(id, startAt) {
         h("div", {class: "who"}, h("span", {class: "n", text: e.seat + "号"}), name,
           e.label ? h("span", {class: "lb", text: e.label}) : null, h("span", {class: "rl", "data-seat": e.seat})),
         h("div", {class: "tx", text: e.speech}),
+        e.claim ? h("div", {class: "claim", text: "claims " + e.claim}) : null,
         e.thought ? h("div", {class: "th", text: "⟨" + e.thought + "⟩"}) : null);
       return node;
     }
@@ -393,24 +394,27 @@ async function pageGame(id, startAt) {
     const choiceBtns = p.choices ? h("div", {class: "choices"}, p.choices.map((c) => {
       const label = c === null ? (/vote/i.test(p.task) ? "Abstain" : "No one")
         : typeof c === "number" ? `${c}号 ${G.seatMap[c]?.name || ""}`
-        : {run: "Run", stay: "Stay out", save: "Save them", no: "Don't save"}[c] || c;
+        : {run: "Run", stay: "Stay out", save: "Save them", no: "Don't save", speak: "Just speak",
+           explode: "Speak, then 自爆", up: "Up from my seat", down: "Down from my seat"}[c] || c;
       const b = h("button", {type: "button", text: label});
       b.addEventListener("click", () => { choice = c; [...b.parentNode.children].forEach((x) => x.classList.toggle("on", x === b)); });
       return b;
     })) : null;
     const speech = p.fields.includes("speech") ? h("textarea", {placeholder: "What you say to the table", rows: 4}) : null;
+    const claim = p.fields.includes("claim") ? h("input", {placeholder: "Claim, if this speech claims a role: seer 5:wolf 2:good · witch saved 3 · hunter (blank = none)"}) : null;
     const send = h("button", {class: "primary", type: "button", text: "Send"});
     send.addEventListener("click", async () => {
       if (p.choices && choice === undefined) return toast("Pick one first", true);
       send.disabled = true;
-      try { await api("POST", `/api/games/${id}/answer`, {speech: speech?.value || "", choice: choice ?? null}); turn.replaceChildren(); }
+      try { await api("POST", `/api/games/${id}/answer`, {speech: speech?.value || "", choice: choice ?? null,
+                                                                claim: claim?.value.trim() || null}); turn.replaceChildren(); }
       catch (e) { fail(e); send.disabled = false; }
     });
     turn.append(h("div", {class: "turn"},
       h("div", {class: "task", text: p.task}),
       h("details", {}, h("summary", {text: "What you know"}), h("pre", {text: (status || "").trim()}),
         h("pre", {text: (log || "").trim()})),
-      choiceBtns, speech, h("div", {class: "btns"}, send)));
+      speech, claim, choiceBtns, h("div", {class: "btns"}, send)));
     turn.scrollIntoView({block: "nearest", behavior: "smooth"});
     speech?.focus({preventScroll: true});
   }
@@ -446,15 +450,15 @@ async function pageGame(id, startAt) {
 }
 
 // ── profiles ───────────────────────────────────────────────────────
-const AIDS = {1: "no aids", 2: "vote ledger, latest round", 3: "full vote ledger",
-              4: "ledger + world solver, blurred", 5: "ledger + exact world solver"};
+const AIDS = {1: "no aids", 2: "vote ledger, latest round", 3: "full vote ledger + claim tracker",
+              4: "ledger + claim contradictions + world solver, blurred", 5: "ledger + claim contradictions + exact world solver"};
 let profileDraft = null;
 
 async function pageProfiles(id) {
   const [M, profiles, prov] = await Promise.all([meta(), api("GET", "/api/profiles"), api("GET", "/api/providers")]);
   const list = h("div", {class: "list"}, profiles.map((p) => h("a", {href: "#/profiles/" + p.id, "aria-current": p.id === id ? "true" : "false"},
     h("span", {class: "t"}, p.name, h("span", {class: "dim", text: "  " + (p.title || "")})),
-    h("span", {class: "r", text: "int " + (p.intelligence ?? 3)}))));
+    h("span", {class: "r", text: p.provider || ""}))));
   const left = h("section", {}, head("Profiles", h("button", {type: "button", text: "New", on: {click: () => {
     profileDraft = null; location.hash = "#/profiles/:new"; }}})), list);
   const right = h("section", {});
@@ -462,7 +466,7 @@ async function pageProfiles(id) {
   if (!id) { right.append(h("div", {class: "empty", text: "Pick a profile, or make a new one."})); return; }
 
   const isNew = id === ":new";
-  const p = isNew ? (profileDraft || {name: "", intelligence: 3, aggression: 3, deception: 3, trust: 3, risk: 3, verbosity: 2})
+  const p = isNew ? (profileDraft || {name: "", aggression: 3, deception: 3, trust: 3, risk: 3, verbosity: 2})
                   : profiles.find((x) => x.id === id);
   if (!p) { right.append(h("div", {class: "empty", text: "No such profile."})); return; }
   const v = {...p};
@@ -474,12 +478,7 @@ async function pageProfiles(id) {
     el.addEventListener("input", () => v[k] = list ? lines(el.value) : el.value);
     return el;
   };
-  const intNote = h("div", {class: "aidnote"});
-  const paintInt = () => intNote.textContent = `thinking effort: ${v.effort || M.efforts[(v.intelligence || 3) - 1]}`
-    + (v.effort ? " (pinned)" : "") + `  ·  狼人杀 aids: ${AIDS[v.intelligence || 3]}`;
-  paintInt();
-  const effortSel = select([["", "from intelligence"], ...M.efforts.map((e) => [e, e])], v.effort || "");
-  effortSel.addEventListener("change", () => { v.effort = effortSel.value || null; paintInt(); });
+  delete v.intelligence; delete v.effort;   // seat settings now (lineups)
   const provSel = select([["", "lineup decides"], ...Object.keys(prov.providers).map((n) => [n, n])], v.provider || "");
   provSel.addEventListener("change", () => v.provider = provSel.value || null);
   const temp = h("input", {value: v.temperature ?? "", placeholder: "provider default", inputmode: "decimal"});
@@ -510,11 +509,7 @@ async function pageProfiles(id) {
     field("Quirks", area("quirks", "One per line", true)),
     field("Flaws", area("flaws", "One per line: habits that make them reason worse, played in character", true),
           "Flaws limit a player in character, when the model is too smart."),
-    h("h2", {style: "margin-top:18px", text: "Intelligence"}),
-    h("div", {class: "scale"}, h("span", {class: "nm", text: "intelligence"}),
-      seg(v.intelligence || 3, (n) => { v.intelligence = n; paintInt(); }), h("span", {class: "words", text: "capability, never told to the model"})),
-    intNote,
-    h("div", {class: "row"}, field("Thinking effort", effortSel)),
+    h("div", {class: "aidnote", text: "Intelligence is set per seat in a lineup, so a character can play at any strength."}),
     h("h2", {style: "margin-top:18px", text: "Personality"}),
     scales,
     h("h2", {style: "margin-top:18px", text: "Model"}),
@@ -555,6 +550,22 @@ async function pageLineups(name) {
   presetSel.addEventListener("change", () => { v.options.preset = presetSel.value || null; paintComp(); });
   const sheriff = h("input", {type: "checkbox", checked: v.options.sheriff !== false});
   sheriff.addEventListener("change", () => v.options.sheriff = sheriff.checked);
+  const selfDestruct = h("input", {type: "checkbox", checked: v.options.self_destruct !== false});
+  selfDestruct.addEventListener("change", () => v.options.self_destruct = selfDestruct.checked ? null : false);
+  const auto = M.difficulty[v.game];
+  const autoText = auto ? `auto (now ${auto.intelligence})` : "auto (starts at 3)";
+  const intOpts = (none) => [["", none], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5"], ["auto", autoText]];
+  const parseInt_ = (x) => x === "" ? null : x === "auto" ? "auto" : +x;
+  const intSel = select(intOpts("3"), v.intelligence ?? "");
+  const intNote = h("span", {class: "hint"});
+  const paintIntNote = () => {
+    const lv = v.intelligence === "auto" ? (auto?.intelligence ?? 3) : (v.intelligence || 3);
+    intNote.textContent = (v.intelligence === "auto"
+      ? (auto ? `follows your results: level ${auto.level}, you won ${auto.human_wins} of ${auto.games}. ` : "follows your results, from 3. ")
+      : "") + `At ${lv}: ${AIDS[lv]}.`;
+  };
+  intSel.addEventListener("change", () => { v.intelligence = parseInt_(intSel.value); paintIntNote(); });
+  paintIntNote();
   const maxDays = h("input", {value: v.options.max_days ?? "", placeholder: "20", inputmode: "numeric"});
   maxDays.addEventListener("input", () => v.options.max_days = maxDays.value ? +maxDays.value : null);
   const comp = h("div", {class: "comp"});
@@ -585,8 +596,8 @@ async function pageLineups(name) {
       nm.addEventListener("input", () => s.name = nm.value || null);
       const pv = select([["", s.human ? "—" : "default"], ...provOpts], s.provider || "", {disabled: s.human});
       pv.addEventListener("change", () => s.provider = pv.value || null);
-      const it = select([["", s.human ? "no aids" : "profile's"], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5"]], s.intelligence ?? "");
-      it.addEventListener("change", () => s.intelligence = it.value ? +it.value : null);
+      const it = select(s.human ? intOpts("no aids").slice(0, 6) : intOpts("lineup's"), s.intelligence ?? "");
+      it.addEventListener("change", () => s.intelligence = parseInt_(it.value));
       const mv = (d) => () => { const j = i + d; if (j < 0 || j >= v.seats.length) return;
         [v.seats[i], v.seats[j]] = [v.seats[j], v.seats[i]]; paintSeats(); };
       return h("tr", {}, h("td", {class: "n", text: i + 1}), h("td", {}, who), h("td", {}, nm), h("td", {}, pv), h("td", {}, it),
@@ -621,7 +632,9 @@ async function pageLineups(name) {
     field("Description", descIn),
     h("div", {class: "row"}, field("Speech", langSel), field("Default provider", defSel, "for seats and profiles that set none")),
     h("div", {class: "row"}, field("Preset", presetSel), field("Max days", maxDays),
-      h("label", {class: "f"}, "Sheriff election", h("span", {}, sheriff))),
+      h("label", {class: "f"}, "Sheriff election", h("span", {}, sheriff)),
+      h("label", {class: "f"}, "自爆 allowed", h("span", {}, selfDestruct))),
+    field("Intelligence", intSel, null), intNote,
     comp,
     h("h2", {style: "margin-top:8px", text: "Seats"}),
     h("table", {class: "seats-table"}, h("thead", {}, h("tr", {}, ["#", "Player", "Name", "Provider", "Intelligence", ""].map((t) => h("th", {text: t})))), tbody),
@@ -635,6 +648,7 @@ const kv = (d) => Object.entries(d || {}).map(([k, x]) => `${k}=${x}`).join(", "
 const parseKv = (s) => Object.fromEntries((s || "").split(",").map((x) => x.split("=").map((y) => y.trim())).filter((x) => x[0] && x[1]));
 
 async function pageProviders() {
+  const M = await meta();
   let {providers, keys} = await api("GET", "/api/providers");
   const cards = h("div");
   const state = Object.entries(providers).map(([name, spec]) => ({name, spec: {...spec}}));
@@ -665,6 +679,20 @@ async function pageProviders() {
         keys[env] ? h("button", {type: "button", class: "ghost", text: "Clear", on: {click: () => setK("")}}) : null));
     }
 
+    function thinkingRow() {
+      const cur = s.thinking || M.efforts;
+      const cells = [1, 2, 3, 4, 5].map((i) => {
+        const sel = select(M.thinking.map((t) => [t, t]), cur[i - 1]);
+        sel.addEventListener("change", () => {
+          const t = (s.thinking || [...M.efforts]).slice(); t[i - 1] = sel.value;
+          s.thinking = t.every((x, k) => x === M.efforts[k]) ? null : t;
+        });
+        return h("label", {class: "f"}, `int ${i}`, sel);
+      });
+      return h("div", {}, h("div", {class: "row thinking"}, ...cells),
+        h("div", {class: "aidnote", text: "Thinking level for each intelligence on this model. \"none\" sends nothing."}));
+    }
+
     function paint() {
       body.replaceChildren();
       if (s.type === "openai") {
@@ -676,13 +704,15 @@ async function pageProviders() {
             field("Temperature", inp("temperature", "0.8", true)), field("Max tokens", inp("max_tokens", "800", true))),
           h("div", {class: "row"}, field("Thinking effort", eff),
             field("Model by effort", kvIn("model_by_effort", "low=deepseek-chat, xhigh=deepseek-reasoner"),
-                  "intelligence 1-5 → low, medium, high, xhigh, max; nearest lower entry wins")),
+                  "switch model by thinking level; nearest lower entry wins")),
+          thinkingRow(),
           field("Extra headers", kvIn("headers", "X-Title=BoardGame")),
           keyRow());
       } else if (s.type === "claude-cli") {
         body.append(h("div", {class: "row"}, field("Model", inp("model", "sonnet")), field("Binary", inp("binary", "claude")),
           field("Timeout (s)", inp("timeout", "300", true))),
-          h("div", {class: "aidnote", text: "Uses your Claude login. Thinking effort is passed as --effort from each player's intelligence."}));
+          thinkingRow(),
+          h("div", {class: "aidnote", text: "Uses your Claude login. The thinking level is passed as --effort."}));
       } else {
         body.append(h("div", {class: "aidnote", text: "Answers at random from the allowed choices. Free; for trying a lineup."}));
       }

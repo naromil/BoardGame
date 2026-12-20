@@ -8,7 +8,6 @@ flaws = [
   "Gets bored with safe lines and sometimes makes a bold play just for the thrill.",
   "Overrates his own bluffs and assumes others lie as much as he does.",
 ]
-intelligence = 4
 aggression = 4
 deception = 5
 trust = 3

@@ -8,7 +8,6 @@ flaws = [
   "Reads nervousness as guilt and confidence as innocence.",
   "Defends the people she likes long after the evidence turns against them.",
 ]
-intelligence = 3
 aggression = 3
 deception = 4
 trust = 4
