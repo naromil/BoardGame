@@ -4,8 +4,7 @@
 #   type = "claude-cli"  headless Claude Code (`claude -p`) on your Claude login
 #   type = "mock"        free random player, for dry runs and tests
 #
-# Thinking comes from each seat's intelligence (1-5), through the provider's `thinking` list:
-#   thinking = ["low", "medium", "high", "xhigh", "max"]   (the default; "none" sends nothing)
+# Every AI player thinks at medium effort unless its lineup seat pins `effort`.
 # claude-cli passes the level as --effort. For openai endpoints:
 #   effort_style = "openrouter" | "openai" | "none"   how the endpoint takes it (clamped to low/medium/high)
 #   model_by_effort = { low = "...", xhigh = "..." }  switch model by effort (nearest lower entry wins)
@@ -17,7 +16,7 @@ api_key_env = "DEEPSEEK_API_KEY"
 model = "deepseek-chat"
 temperature = 0.9
 max_tokens = 4000
-model_by_effort = { low = "deepseek-chat", xhigh = "deepseek-reasoner" }   # intelligence 4-5 reason first
+model_by_effort = { low = "deepseek-chat", xhigh = "deepseek-reasoner" }   # a seat pinned to xhigh or max reasons first
 
 [deepseek-reasoner]
 type = "openai"
@@ -37,12 +36,10 @@ effort_style = "openrouter"   # only reasoning models use it
 [claude]
 type = "claude-cli"
 model = "sonnet"
-thinking = ["low", "medium", "high", "xhigh", "max"]   # intelligence 1..5
 
 [claude-haiku]
 type = "claude-cli"
 model = "haiku"
-thinking = ["low", "low", "medium", "high", "xhigh"]   # max took ~2 min a decision on haiku (2026-12-20)
 
 [mock]
 type = "mock"

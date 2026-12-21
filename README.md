@@ -27,8 +27,7 @@ click a block, a death or a vote to jump there, drag to scrub, ←/→ to step
 With a human seat you answer your turns there, and roles and thoughts stay hidden
 until the game ends. **Lineups** (drag seats round the table), **Profiles** and
 **Providers** edit the config files (saving rewrites the TOML and drops its
-comments); keys are written to `.env`. `?theme=moon`, `blood` or `forest` before
-the `#` tries another colour set.
+comments); keys are written to `.env`.
 The server stops after 5 idle minutes, but never while a game is running.
 
 ## Run (CLI)
@@ -73,11 +72,10 @@ prompt (`boardgame/intelligence.py`).
   level moves half a point up when your side won and down when it lost (1–5,
   from 3), so you win about half your games. Kept in `state/difficulty.json`;
   `./bg list` and the lineup page show it.
-- **Thinking**: each provider maps intelligence 1–5 to a thinking level with
-  `thinking = ["low", "medium", "high", "xhigh", "max"]` (the default; `"none"`
-  sends nothing). Claude gets `--effort`; OpenRouter gets `reasoning.effort`;
-  DeepSeek switches to `deepseek-reasoner` from `xhigh` (`model_by_effort`). A
-  seat can pin `effort`.
+- **Thinking** does not follow intelligence: every AI player uses medium
+  effort, since the levels mean something different on each model. A seat can
+  pin `effort` (low to max). Claude gets `--effort`; OpenRouter gets
+  `reasoning.effort`; `model_by_effort` can switch a provider's model by level.
 - **Helper tools**: deterministic aids that a game computes and puts in the
   player's view. 狼人杀 (`games/werewolf/tools.py`):
 

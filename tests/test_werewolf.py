@@ -93,17 +93,13 @@ class ConfigTest(unittest.TestCase):
 
 
 class IntelligenceTest(unittest.TestCase):
-    def test_effort_follows_the_providers_thinking_table_unless_pinned(self):
-        from boardgame.intelligence import effort_for
+    def test_effort_is_medium_at_every_intelligence_unless_pinned(self):
         from boardgame.providers import build_provider
-        self.assertEqual([effort_for(i) for i in range(1, 6)], ["low", "medium", "high", "xhigh", "max"])
-        prov = build_provider("m", {"type": "mock", "thinking": ["none", "low", "low", "high", "max"]})
+        prov = build_provider("m", {"type": "mock", "thinking": ["none", "low", "low", "high", "max"]})   # old key: ignored
         mk = lambda i, pin=None: AIPlayer(seat=1, profile=Profile(id="x", name="X"), provider=prov, intelligence=i,
                                           effort_pin=pin)
-        self.assertEqual([mk(i).effort for i in range(1, 6)], [None, "low", "low", "high", "max"])
+        self.assertEqual({mk(i).effort for i in range(1, 6)}, {"medium"})
         self.assertEqual(mk(1, "max").effort, "max")
-        with self.assertRaises(ValueError):
-            build_provider("m", {"type": "mock", "thinking": ["low", "high"]})
 
     def test_intelligence_is_a_seat_setting_not_a_profile_one(self):
         prof = Profile.from_dict({"id": "x", "name": "X", "intelligence": 5, "flaws": ["You trust the first seer claim."]})

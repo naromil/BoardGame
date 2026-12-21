@@ -33,7 +33,7 @@ class Request:
     fields: list[str]
     choices: list | None = None
     temperature: float | None = None
-    effort: str | None = None   # low | medium | high | xhigh | max (from intelligence.EFFORTS)
+    effort: str | None = None   # low | medium | high | xhigh | max (intelligence.EFFORTS; medium unless the seat pins it)
 
 
 class ProviderError(RuntimeError):
@@ -42,11 +42,6 @@ class ProviderError(RuntimeError):
 
 class Provider:
     name: str
-    thinking: list[str] | None = None   # intelligence 1-5 → thinking level, from providers.toml
-
-    def effort_for(self, intelligence: int | None) -> str | None:
-        from .intelligence import effort_for
-        return effort_for(intelligence, self.thinking)
 
     def complete(self, req: Request) -> str:  # pragma: no cover - interface
         raise NotImplementedError
@@ -191,14 +186,6 @@ class Mock(Provider):
 
 
 def build_provider(name: str, spec: dict) -> Provider:
-    from .intelligence import check_thinking
-    thinking = check_thinking(spec.get("thinking"), f"provider {name!r}")
-    p = _build(name, spec)
-    p.thinking = thinking
-    return p
-
-
-def _build(name: str, spec: dict) -> Provider:
     kind = spec.get("type")
     if kind == "openai":
         return OpenAICompatible(

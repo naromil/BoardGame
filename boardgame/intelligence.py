@@ -3,15 +3,14 @@
 A seat's `intelligence` (1-5) is set in the lineup (per seat, or the lineup's
 default), or "auto" to follow the human player's results (difficulty.py). It
 is never described to the model in words (personality limits belong in the
-profile's `flaws`). It sets two things:
+profile's `flaws`). It decides the helper tools: deterministic aids a game
+offers (brute-force solvers, ledgers). Each tool sets the lowest intelligence
+that gets it and may limit or blur its output below the top level. Results are
+computed by the game and put in the player's view, so they work on every provider.
 
-1. Thinking: each provider maps intelligence 1-5 onto a thinking level with
-   its `thinking` list in providers.toml (default low, medium, high, xhigh,
-   max; "none" sends nothing). A seat may pin `effort` instead.
-2. Helper tools: deterministic aids a game offers (brute-force solvers,
-   ledgers). Each tool sets the lowest intelligence that gets it and may
-   limit or blur its output below the top level. Results are computed by the
-   game and put in the player's view, so they work on every provider.
+Thinking effort does not follow intelligence: every AI player uses
+DEFAULT_EFFORT, because the levels mean something different on each model and
+tuning them per model costs too much. A seat may still pin `effort`.
 """
 
 from __future__ import annotations
@@ -19,26 +18,8 @@ from __future__ import annotations
 import random
 
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
-THINKING = [*EFFORTS, "none"]   # what a provider's `thinking` list may hold
+DEFAULT_EFFORT = "medium"
 DEFAULT_INTELLIGENCE = 3
-
-
-def effort_for(intelligence: int | None, thinking: list[str] | None = None) -> str | None:
-    """The thinking level for an intelligence, through a provider's table (None = send nothing)."""
-    if intelligence is None:
-        return None
-    table = thinking or EFFORTS
-    e = table[max(1, min(5, intelligence)) - 1]
-    return None if e == "none" else e
-
-
-def check_thinking(thinking, where: str) -> list[str] | None:
-    if thinking is None:
-        return None
-    if not (isinstance(thinking, list) and len(thinking) == 5 and all(t in THINKING for t in thinking)):
-        raise ValueError(f"{where}: thinking must list 5 levels (intelligence 1-5), each one of "
-                         f"{', '.join(THINKING)}; got {thinking!r}")
-    return thinking
 
 
 def check_intelligence(v, where: str, allow_auto: bool = True):

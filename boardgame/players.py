@@ -13,7 +13,7 @@ import random
 import re
 from dataclasses import dataclass, field
 
-from .intelligence import DEFAULT_INTELLIGENCE
+from .intelligence import DEFAULT_EFFORT, DEFAULT_INTELLIGENCE
 from .profiles import Profile
 from .providers import Provider, ProviderError, Request
 
@@ -94,7 +94,7 @@ class AIPlayer(Player):
     rng: random.Random = field(default_factory=random.Random)
     is_human: bool = False
     intelligence: int = DEFAULT_INTELLIGENCE   # from the lineup seat (or "auto", resolved before seating)
-    effort_pin: str | None = None              # a seat's `effort`, instead of the provider's thinking table
+    effort_pin: str | None = None              # a seat's `effort`, instead of the default (medium)
     auto: bool = False                         # intelligence came from "auto" (difficulty.py)
 
     @property
@@ -102,8 +102,8 @@ class AIPlayer(Player):
         return self.profile.name
 
     @property
-    def effort(self) -> str | None:
-        return self.effort_pin or self.provider.effort_for(self.intelligence)
+    def effort(self) -> str:
+        return self.effort_pin or DEFAULT_EFFORT
 
     def system_prompt(self, rules: str) -> str:
         return "\n\n".join([

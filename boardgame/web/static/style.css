@@ -1,55 +1,29 @@
 /* The table: a lit round table in a dark room (memory aesthetics.md). Square, dark,
    heavy; turned tokens, felt and wood are drawn in table.js and coloured here.
-   --accent leads the chrome and changes with the theme. The others keep one meaning
+   Blood moon (user, 2026-12-21): ember --accent leads the chrome. The others keep one meaning
    everywhere: wine = wolves and death, moss = the good side, brass = the badge and the gods. */
 
 :root {
-  --ground: #0e0c0d; --ground-2: #131112;
-  --panel: #1a1718; --panel-2: #211d1f; --panel-3: #2b2528;
-  --line: #312a2d; --line-2: #443a3e;
-  --ink: #efe7de; --ink-2: #c2b7ad; --ink-3: #8b7f78;
-  --accent: #d9b25f; --accent-hi: #ecd08d; --accent-lo: #a9822f; --on-accent: #1a1408;
-  --accent-soft: rgba(217, 178, 95, .14);
-  --glow: rgba(74, 26, 46, .26);
+  --ground: #0f0809; --ground-2: #160c0e;
+  --panel: #1e1114; --panel-2: #27161a; --panel-3: #331d22;
+  --line: #37202a; --line-2: #4e2d35;
+  --ink: #f3e6e0; --ink-2: #cdb3ac; --ink-3: #957a76;
+  --accent: #e07f62; --accent-hi: #f5b199; --accent-lo: #a24a34; --on-accent: #210b06;
+  --accent-soft: rgba(224, 127, 98, .13);
+  --glow: rgba(130, 24, 34, .32);
   --brass: #d9b25f; --brass-hi: #f0d79a; --brass-lo: #8a6a2a; --on-brass: #1a1408;
-  --moonlight: #9d82dc; --night: #241d33; --night-deep: #0d0a16;
+  --moonlight: #e2604f; --night: #3a0f14; --night-deep: #120506;
   --wine: #9a3a5f; --wine-hi: #e7a0b8; --wine-deep: #4a1a2e;
   --moss: #6f9c7f; --moss-hi: #a8d0b4; --moss-deep: #1c3226;
-  --floor-1: #1f191a; --floor-2: #0c0a0b;
-  --felt-1: #4b2433; --felt-2: #331724; --felt-3: #1f0d16;
-  --wood-1: #5b3b2a; --wood-2: #39231a; --wood-3: #1f130e;
+  --floor-1: #221214; --floor-2: #0b0607;
+  --felt-1: #6d1a26; --felt-2: #4a1019; --felt-3: #2a090f;
+  --wood-1: #4a2f25; --wood-2: #2d1b17; --wood-3: #180e0c;
   --paper: #e3d5bd; --paper-2: #cdbb9c; --paper-ink: #241a12; --paper-dim: #6d5a45;
   --serif: "Noto Serif", "Noto Serif CJK SC", "Liberation Serif", Georgia, serif;
   --sans: "Noto Sans", "Noto Sans CJK SC", system-ui, sans-serif;
   --mono: "JetBrainsMono Nerd Font", ui-monospace, monospace;
   --ease: cubic-bezier(.22, .8, .24, 1);
   color-scheme: dark;
-}
-
-/* Colour sets on trial, opened with ?theme=<name>. */
-[data-theme="moon"] {   /* moonlit sapphire: silver-blue light on midnight felt */
-  --ground: #090c13; --ground-2: #0d111a; --panel: #131925; --panel-2: #192030; --panel-3: #222b3e; --line: #242d40; --line-2: #35415a;
-  --ink: #e8edf5; --ink-2: #b7c1d2; --ink-3: #7c8aa3;
-  --accent: #8db4ea; --accent-hi: #c3daf8; --accent-lo: #4d76b3; --on-accent: #0a1424; --accent-soft: rgba(141, 180, 234, .13);
-  --glow: rgba(38, 74, 140, .3); --moonlight: #a9c4ef; --night: #14264a; --night-deep: #050912;
-  --floor-1: #141b2a; --floor-2: #070a11; --felt-1: #234a86; --felt-2: #163260; --felt-3: #0c1d3c;
-  --wood-1: #4a3a36; --wood-2: #2b2324; --wood-3: #161216;
-  --paper: #dfe5ee; --paper-2: #bcc7d8; --paper-ink: #111a2a; --paper-dim: #4e5d76;
-}
-[data-theme="blood"] {   /* blood moon: ember light on dark wine */
-  --ground: #0f0809; --ground-2: #160c0e; --panel: #1e1114; --panel-2: #27161a; --panel-3: #331d22; --line: #37202a; --line-2: #4e2d35;
-  --ink: #f3e6e0; --ink-2: #cdb3ac; --ink-3: #957a76;
-  --accent: #e07f62; --accent-hi: #f5b199; --accent-lo: #a24a34; --on-accent: #210b06; --accent-soft: rgba(224, 127, 98, .13);
-  --glow: rgba(130, 24, 34, .32); --moonlight: #e2604f; --night: #3a0f14; --night-deep: #120506;
-  --floor-1: #221214; --floor-2: #0b0607; --felt-1: #6d1a26; --felt-2: #4a1019; --felt-3: #2a090f;
-  --wood-1: #4a2f25; --wood-2: #2d1b17; --wood-3: #180e0c;
-}
-[data-theme="forest"] {   /* the village's edge: moonlit pine, verdigris light */
-  --ground: #080d0c; --ground-2: #0c1312; --panel: #121c1a; --panel-2: #182523; --panel-3: #21322f; --line: #22332f; --line-2: #344b46;
-  --ink: #e6eee9; --ink-2: #b3c4bc; --ink-3: #7a9088;
-  --accent: #74c4b0; --accent-hi: #b0e5d7; --accent-lo: #3b8573; --on-accent: #06201a; --accent-soft: rgba(116, 196, 176, .12);
-  --glow: rgba(24, 92, 78, .28); --moonlight: #9fd0e0; --night: #0f3036; --night-deep: #040a0c;
-  --floor-1: #14201d; --floor-2: #070b0a; --felt-1: #1c5a4c; --felt-2: #123d34; --felt-3: #0a241f;
 }
 
 * { box-sizing: border-box; }
@@ -421,6 +395,5 @@ main:has(.gamegrid) { max-width: 1640px; padding-top: 16px; }
 .aidnote { font-size: 12.5px; color: var(--ink-3); margin: -2px 0 14px; }
 .feed .speech .claim { margin-top: 4px; display: inline-block; font-size: 12px; letter-spacing: .02em; color: var(--accent);
   border: 1px solid var(--line-2); border-radius: 999px; padding: 1px 9px; background: var(--accent-soft); }
-.row.thinking > label.f { min-width: 80px; }
 .panel > span.hint { display: block; font-size: 12px; color: var(--ink-3); margin: -4px 0 12px; }
 .turn input { width: 100%; margin-top: 8px; }

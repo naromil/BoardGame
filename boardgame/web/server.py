@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlparse
 from .. import config, session, tomlw
 from ..games import GAMES, get_game
 from .. import difficulty
-from ..intelligence import EFFORTS, THINKING
+from ..intelligence import EFFORTS
 from ..narrator import GameStopped
 from ..players import Decision, Player
 from ..profiles import SCALES, Profile
@@ -228,8 +228,7 @@ Keys are never stored here: they live in .env (git-ignored), set from the GUI's 
   type = "openai"      any OpenAI-compatible endpoint
   type = "claude-cli"  headless Claude Code (`claude -p`) on your Claude login
   type = "mock"        free random player, for dry runs and tests
-Thinking comes from each seat's intelligence (1-5) through the provider's `thinking` list
-  (default low, medium, high, xhigh, max; "none" sends nothing).
+Every AI player thinks at medium effort unless its lineup seat pins `effort`.
   effort_style = "openrouter" | "openai" | "none"   how an openai endpoint takes it
   model_by_effort = { low = "...", xhigh = "..." }  switch model by effort (nearest lower entry wins)
 Saved by the GUI."""
@@ -274,7 +273,7 @@ def meta() -> dict:
     for g in GAMES:
         mod = get_game(g)
         games[g] = {"description": mod.DESCRIPTION, "presets": getattr(mod, "PRESETS", {})}
-    return {"games": games, "efforts": EFFORTS, "thinking": THINKING, "difficulty": difficulty.summary(),
+    return {"games": games, "efforts": EFFORTS, "difficulty": difficulty.summary(),
             "scales": {k: v[0] for k, v in SCALES.items()},
             "scale_words": {k: v[1] for k, v in SCALES.items()}}
 

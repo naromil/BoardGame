@@ -1,9 +1,6 @@
 /* The Table: client. No build step, no libraries. */
 "use strict";
 
-// ?theme=moon|blood|forest tries another colour set (style.css); the default is candlelight
-document.documentElement.dataset.theme = new URLSearchParams(location.search).get("theme") || "";
-
 // ── little helpers ─────────────────────────────────────────────────
 function h(tag, attrs, ...kids) {
   const el = tag.includes(":") ? document.createElementNS("http://www.w3.org/2000/svg", tag.split(":")[1])
@@ -456,20 +453,6 @@ async function pageProviders() {
         keys[env] ? h("button", {type: "button", class: "ghost", text: "Clear", on: {click: () => setK("")}}) : null));
     }
 
-    function thinkingRow() {
-      const cur = s.thinking || M.efforts;
-      const cells = [1, 2, 3, 4, 5].map((i) => {
-        const sel = select(M.thinking.map((t) => [t, t]), cur[i - 1]);
-        sel.addEventListener("change", () => {
-          const t = (s.thinking || [...M.efforts]).slice(); t[i - 1] = sel.value;
-          s.thinking = t.every((x, k) => x === M.efforts[k]) ? null : t;
-        });
-        return h("label", {class: "f"}, `int ${i}`, sel);
-      });
-      return h("div", {}, h("div", {class: "row thinking"}, ...cells),
-        h("div", {class: "aidnote", text: "Thinking level for each intelligence on this model. \"none\" sends nothing."}));
-    }
-
     function paint() {
       body.replaceChildren();
       if (s.type === "openai") {
@@ -481,15 +464,13 @@ async function pageProviders() {
             field("Temperature", inp("temperature", "0.8", true)), field("Max tokens", inp("max_tokens", "800", true))),
           h("div", {class: "row"}, field("Thinking effort", eff),
             field("Model by effort", kvIn("model_by_effort", "low=deepseek-chat, xhigh=deepseek-reasoner"),
-                  "switch model by thinking level; nearest lower entry wins")),
-          thinkingRow(),
+                  "every AI thinks at medium; other levels only matter for a seat that pins its effort")),
           field("Extra headers", kvIn("headers", "X-Title=BoardGame")),
           keyRow());
       } else if (s.type === "claude-cli") {
         body.append(h("div", {class: "row"}, field("Model", inp("model", "sonnet")), field("Binary", inp("binary", "claude")),
           field("Timeout (s)", inp("timeout", "300", true))),
-          thinkingRow(),
-          h("div", {class: "aidnote", text: "Uses your Claude login. The thinking level is passed as --effort."}));
+          h("div", {class: "aidnote", text: "Uses your Claude login. Every AI plays at medium effort unless its seat pins one."}));
       } else {
         body.append(h("div", {class: "aidnote", text: "Answers at random from the allowed choices. Free; for trying a lineup."}));
       }

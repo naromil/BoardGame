@@ -2,13 +2,13 @@
   <!-- the table: eight seats around one round table, under the night's moon (who among them is the wolf) -->
   <defs>
     <radialGradient id="g" cx="50%" cy="45%" r="70%">
-      <stop offset="0" stop-color="#241d33"/><stop offset=".55" stop-color="#16121a"/><stop offset="1" stop-color="#0e0c0d"/>
+      <stop offset="0" stop-color="#3a0f14"/><stop offset=".55" stop-color="#1a0b0e"/><stop offset="1" stop-color="#0f0809"/>
     </radialGradient>
     <mask id="m"><rect width="64" height="64" fill="#fff"/><circle cx="35.6" cy="29.4" r="7.6" fill="#000"/></mask>
   </defs>
-  <rect x="2" y="2" width="60" height="60" rx="9" fill="url(#g)" stroke="#443a3e" stroke-width="1.5"/>
-  <circle cx="32" cy="32" r="20" fill="none" stroke="#d9b25f" stroke-width="1.3" opacity=".9"/>
-  <circle cx="32" cy="32" r="13.2" fill="none" stroke="#443a3e" stroke-width="1"/>
-  <circle cx="32" cy="32" r="8.4" fill="#9d82dc" mask="url(#m)"/>
-  <rect x="29.40" y="9.40" width="5.2" height="5.2" transform="rotate(45 32.00 12.00)" fill="#efe7de"/><rect x="43.54" y="15.26" width="5.2" height="5.2" transform="rotate(45 46.14 17.86)" fill="#efe7de"/><rect x="49.40" y="29.40" width="5.2" height="5.2" transform="rotate(45 52.00 32.00)" fill="#efe7de"/><rect x="43.54" y="43.54" width="5.2" height="5.2" transform="rotate(45 46.14 46.14)" fill="#efe7de"/><rect x="29.40" y="49.40" width="5.2" height="5.2" transform="rotate(45 32.00 52.00)" fill="#efe7de"/><rect x="15.26" y="43.54" width="5.2" height="5.2" transform="rotate(45 17.86 46.14)" fill="#efe7de"/><rect x="9.40" y="29.40" width="5.2" height="5.2" transform="rotate(45 12.00 32.00)" fill="#efe7de"/><rect x="15.26" y="15.26" width="5.2" height="5.2" transform="rotate(45 17.86 17.86)" fill="#efe7de"/>
+  <rect x="2" y="2" width="60" height="60" rx="9" fill="url(#g)" stroke="#4e2d35" stroke-width="1.5"/>
+  <circle cx="32" cy="32" r="20" fill="none" stroke="#e07f62" stroke-width="1.3" opacity=".9"/>
+  <circle cx="32" cy="32" r="13.2" fill="none" stroke="#4e2d35" stroke-width="1"/>
+  <circle cx="32" cy="32" r="8.4" fill="#e2604f" mask="url(#m)"/>
+  <rect x="29.40" y="9.40" width="5.2" height="5.2" transform="rotate(45 32.00 12.00)" fill="#f3e6e0"/><rect x="43.54" y="15.26" width="5.2" height="5.2" transform="rotate(45 46.14 17.86)" fill="#f3e6e0"/><rect x="49.40" y="29.40" width="5.2" height="5.2" transform="rotate(45 52.00 32.00)" fill="#f3e6e0"/><rect x="43.54" y="43.54" width="5.2" height="5.2" transform="rotate(45 46.14 46.14)" fill="#f3e6e0"/><rect x="29.40" y="49.40" width="5.2" height="5.2" transform="rotate(45 32.00 52.00)" fill="#f3e6e0"/><rect x="15.26" y="43.54" width="5.2" height="5.2" transform="rotate(45 17.86 46.14)" fill="#f3e6e0"/><rect x="9.40" y="29.40" width="5.2" height="5.2" transform="rotate(45 12.00 32.00)" fill="#f3e6e0"/><rect x="15.26" y="15.26" width="5.2" height="5.2" transform="rotate(45 17.86 17.86)" fill="#f3e6e0"/>
 </svg>
