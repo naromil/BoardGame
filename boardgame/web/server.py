@@ -123,6 +123,16 @@ def visible(events: list[dict], live: Live | None) -> list[dict]:
     return out
 
 
+def asking(live: Live | None) -> list[dict]:
+    """Seats a running game is waiting on. A seated human never learns who is asked in secret."""
+    if not live or live.s.done:
+        return []
+    now = sorted(live.s.narrator.asking.copy().values(), key=lambda a: a["seat"])
+    if any(p.is_human for p in live.s.players):
+        now = [a for a in now if not a["secret"]]
+    return now
+
+
 def game_summary(path: Path) -> dict:
     ev = session.read_log(path)
     start = next((e for e in ev if e["kind"] == "start"), {})
@@ -395,10 +405,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not path.exists():
                     return self.send_json(404, {"error": "no such game"})
                 since = int((q.get("since") or ["0"])[0])
-                ev = visible(session.read_log(path), live)
+                log = session.read_log(path)
+                ev = visible(log, live)
                 pending = live.desk.pending if live and not live.s.done else None
-                return self.send_json(200, {"events": ev[since:], "total": len(ev),
+                return self.send_json(200, {"events": ev[since:], "total": len(ev), "filtered": ev is not log,
                                             "running": bool(live and not live.s.done), "pending": pending,
+                                            "asking": asking(live),
                                             "error": live.s.error if live else ""})
             if len(p) == 2 and method == "DELETE":
                 if live and not live.s.done:

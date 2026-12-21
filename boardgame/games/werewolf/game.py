@@ -55,6 +55,7 @@ class Werewolf:
         self.election_day: int | None = 1 if self.sheriff_on else None   # moves to Day 2 once if a wolf 自爆s
         self.election_moved = False
         self.day = 0
+        self.dark = False                        # night: whoever is asked now must stay unknown to the table
         self.checks: dict[int, list[str]] = {}   # seer's results, for the status block
         # facts for the helper tools (tools.py)
         self.seer_facts: dict[int, dict[int, bool]] = {}   # seer → {checked seat: is wolf}
@@ -109,13 +110,16 @@ class Werewolf:
             lines.append(f"Sheriff: {self.L(self.sheriff)}.")
         return "\n".join(lines)
 
-    def ask(self, s: int, task: str, fields: list[str], choices: list | None = None) -> Decision:
+    def ask(self, s: int, task: str, fields: list[str], choices: list | None = None, doing: str = "deciding",
+            secret: bool = False) -> Decision:
+        """`doing` is what the watchers read while this seat thinks; `secret` when being asked gives a role away."""
         view = "# What you have seen so far\n" + ("\n".join(self.know[s]) or "(nothing yet)")
         view += STATUS_MARK + self.status(s)
         aids = run_tools(TOOLS, self, s, self.players[s].intelligence, self.tool_rng)
         if aids:
             view += "\n\n" + aids
-        d = self.players[s].decide(self.rules, view, task, fields, choices)
+        with self.narr.waiting(s, doing, secret or self.dark):
+            d = self.players[s].decide(self.rules, view, task, fields, choices)
         self.narr.event("decision", {"seat": s, "task": task, "aids": aids, "choice": d.choice, "speech": d.speech,
                                      "thought": d.thought, "fallback": d.fallback, "error": d.error}, secret=True)
         if d.fallback:
@@ -123,18 +127,18 @@ class Werewolf:
                             secret=True)
         return d
 
-    def ask_many(self, seats, make) -> dict[int, Decision]:
+    def ask_many(self, seats, make, doing: str = "deciding") -> dict[int, Decision]:
         """Ask several players at once (votes). `make(seat)` returns (task, fields, choices)."""
         seats = sorted(seats)
         humans = [s for s in seats if self.players[s].is_human]
         ais = [s for s in seats if not self.players[s].is_human]
-        out = {s: self.ask(s, *make(s)) for s in humans}
+        out = {s: self.ask(s, *make(s), doing=doing) for s in humans}
         if self.parallel and len(ais) > 1:
             with ThreadPoolExecutor(max_workers=len(ais)) as ex:
-                futs = {s: ex.submit(self.ask, s, *make(s)) for s in ais}
+                futs = {s: ex.submit(self.ask, s, *make(s), doing=doing) for s in ais}
                 out.update({s: f.result() for s, f in futs.items()})
         else:
-            out.update({s: self.ask(s, *make(s)) for s in ais})
+            out.update({s: self.ask(s, *make(s), doing=doing) for s in ais})
         return out
 
     def speak(self, s: int, task: str, label: str = "", explode: bool = False, campaign: bool = False) -> Decision:
@@ -151,7 +155,7 @@ class Werewolf:
                        " lost the second time)." if campaign else ""))
             task += f" You may {what}" if human else f' "choice": "speak", or "explode" to {what}'
 
-        d = self.ask(s, task, fields, choices)
+        d = self.ask(s, task, fields, choices, doing="speaking")
         speech = d.speech or "(过。)"
         claim = parse_claim(d.data.get("claim"), set(self.players))
         if claim:
@@ -235,6 +239,7 @@ class Werewolf:
     # ── night ───────────────────────────────────────────────────────
     def night(self) -> list[tuple[int, str]]:
         n = self.day
+        self.dark = True
         self.narr.heading(f"Night {n}", "night")
         self.public(f"[Night {n}] Night falls.", "night")
         alive = sorted(self.alive)
@@ -248,7 +253,8 @@ class Werewolf:
             protected = d.choice
             self.guard_last = protected
             self.private([guard], f"[Night {n}] You protected {self.L(protected)}.", "night",
-                         shown=f"Guard {self.L(guard)} protects {self.L(protected)}.  ⟨{d.thought}⟩")
+                         shown=f"Guard {self.L(guard)} protects {self.L(protected)}.  ⟨{d.thought}⟩",
+                         act={"do": "guard", "by": [guard], "target": protected})
 
         target = self.wolf_kill(n, alive)
 
@@ -263,7 +269,8 @@ class Werewolf:
                 if d.choice == "save":
                     saved, self.antidote = target, False
                     self.private([witch], f"[Night {n}] You saved {self.L(target)} with your antidote.", "night",
-                                 shown=f"Witch saves {self.L(target)}.  ⟨{d.thought}⟩")
+                                 shown=f"Witch saves {self.L(target)}.  ⟨{d.thought}⟩",
+                                 act={"do": "save", "by": [witch], "target": target})
             elif self.antidote and target == witch:
                 self.private([witch], f"[Night {n}] The wolves attacked you; the antidote cannot save yourself.", "night")
             if self.poison and saved is None:
@@ -273,7 +280,8 @@ class Werewolf:
                 if d.choice is not None:
                     poisoned, self.poison = d.choice, False
                     self.private([witch], f"[Night {n}] You poisoned {self.L(poisoned)}.", "night",
-                                 shown=f"Witch poisons {self.tag(poisoned)}.  ⟨{d.thought}⟩")
+                                 shown=f"Witch poisons {self.tag(poisoned)}.  ⟨{d.thought}⟩",
+                                 act={"do": "poison", "by": [witch], "target": poisoned})
 
         seer = self.living(SEER)
         if seer:
@@ -284,7 +292,8 @@ class Werewolf:
             self.checks.setdefault(seer, []).append(f"{self.L(c)} is {result}")
             self.seer_facts.setdefault(seer, {})[c] = self.role[c] == WOLF
             self.private([seer], f"[Night {n}] You checked {self.L(c)}: {result}.", "night",
-                         shown=f"Seer checks {self.L(c)}: {result}.  ⟨{d.thought}⟩")
+                         shown=f"Seer checks {self.L(c)}: {result}.  ⟨{d.thought}⟩",
+                         act={"do": "check", "by": [seer], "target": c, "wolf": self.role[c] == WOLF})
 
         deaths: list[tuple[int, str]] = []
         if target is not None:
@@ -303,10 +312,12 @@ class Werewolf:
         proposals: dict[int, int | None] = {}
         for w in wolves:
             d = self.ask(w, f"Night {n}. Werewolves are choosing a kill. Whisper to your fellow wolves (only they hear"
-                            " \"speech\") and propose a target (null = kill no one).", ["thought", "speech", "choice"], opts)
+                            " \"speech\") and propose a target (null = kill no one).", ["thought", "speech", "choice"], opts,
+                         doing="whispering")
             proposals[w] = d.choice
             line = f"[Night {n}] Wolf {self.L(w)} whispered: {d.speech or '...'} (proposes {self.L(d.choice)})"
-            self.private(wolves, line, "wolf", shown=f"{self.L(w)} whispers: {d.speech}  → {self.L(d.choice)}")
+            self.private(wolves, line, "wolf", shown=f"{self.L(w)} whispers: {d.speech}  → {self.L(d.choice)}",
+                         whisper={"seat": w, "speech": d.speech, "target": d.choice})
         tally = Counter(proposals.values())
         top = max(tally.values())
         tied = [t for t, c in tally.items() if c == top]
@@ -319,7 +330,8 @@ class Werewolf:
             tied = [t for t, c in tally.items() if c == top]
         target = self.rng.choice(tied)
         self.private(wolves, f"[Night {n}] The wolves kill {self.L(target)}.", "wolf",
-                     shown=f"Wolves kill {self.tag(target) if target else 'nobody'}.")
+                     shown=f"Wolves kill {self.tag(target) if target else 'nobody'}.",
+                     act={"do": "kill", "by": wolves, "target": target})
         return target
 
     def living(self, role: str) -> int | None:
@@ -331,6 +343,7 @@ class Werewolf:
     # ── day ─────────────────────────────────────────────────────────
     def daytime(self, deaths: list[tuple[int, str]]):
         n = self.day
+        self.dark = False
         self.narr.heading(f"Day {n}", "day")
         blew_up = False
         if self.election_day == n:
@@ -405,7 +418,7 @@ class Werewolf:
             d = self.ask(self.sheriff, f"Day {self.day}. As sheriff you choose the speaking order, and you speak last."
                                        f" \"up\" starts with {up[0]}号 (the seat after yours) and goes up;"
                                        f" \"down\" starts with {down[0]}号 (the seat before yours) and goes down.",
-                         ["thought", "choice"], ["up", "down"])
+                         ["thought", "choice"], ["up", "down"], doing="choosing the speaking order")
             order = down if d.choice == "down" else up
             self.public(f"[Day {self.day}] Sheriff {self.L(self.sheriff)} starts the speeches at {order[0]}号"
                         f" and goes {'down' if d.choice == 'down' else 'up'}.", "day")
@@ -418,7 +431,7 @@ class Werewolf:
             opts = [c for c in candidates if c != s] + [None]
             return (f"{label}{' (PK revote)' if pk else ''}: vote for one player, or null to abstain.",
                     ["thought", "choice"], opts)
-        ballots = self.ask_many(voters, make)
+        ballots = self.ask_many(voters, make, doing="voting")
         weight = {s: (1.5 if s == self.sheriff else 1.0) for s in voters}
         tally: Counter = Counter()
         for s, d in ballots.items():
@@ -456,7 +469,7 @@ class Werewolf:
         self.public(f"[Day {n}] Sheriff election (警长竞选). Who runs?", "day")
         runs = self.ask_many(alive, lambda s: ("Do you run for sheriff? (Last night's deaths are announced after the election.) Running lets you speak first and claim "
                                                "a role early; the badge gives a 1.5 vote.", ["thought", "choice"],
-                                               ["run", "stay"]))
+                                               ["run", "stay"]), doing="deciding whether to run")
         cands = [s for s, d in sorted(runs.items()) if d.choice == "run"]
         if not cands:
             self.public(f"[Day {n}] No one runs. There is no sheriff.", "day")
@@ -483,20 +496,21 @@ class Werewolf:
         if self.role[s] == HUNTER and cause != "poison":
             opts = sorted(self.alive) + [None]
             d = self.ask(s, "You are the Hunter and you have died. Shoot someone (they die too), or null to hold fire.",
-                         ["thought", "speech", "choice"], opts)
+                         ["thought", "speech", "choice"], opts, doing="choosing whether to shoot", secret=True)
             if d.choice is not None:
                 self.revealed[s] = HUNTER
                 if d.speech:
                     self.narr.say(self.tag(s) if self.narr.reveal else self.L(s), d.speech, d.thought, "(hunter)")
                 self.public(f"[{self.when()}] {self.L(s)} reveals Hunter and shoots {self.L(d.choice)}."
-                            + (f" They said: {d.speech}" if d.speech else ""), "death", dead=[d.choice])
+                            + (f" They said: {d.speech}" if d.speech else ""), "death", dead=[d.choice],
+                            act={"do": "shoot", "by": [s], "target": d.choice})
                 self.kill(d.choice)
                 self.speak(d.choice, "The Hunter shot you. Give your last words (遗言).", "(last words)")
                 self.on_death(d.choice, "shot")
         if s == self.sheriff:
             opts = sorted(self.alive) + [None]
             d = self.ask(s, "You were sheriff and you have died. Pass the badge to a living player, or null to tear it up.",
-                         ["thought", "choice"], opts)
+                         ["thought", "choice"], opts, doing="passing the badge")
             self.sheriff = d.choice
             self.public(f"[{self.when()}] {self.L(s)} " + (f"passes the badge to {self.L(d.choice)}."
                                                             if d.choice else "tears up the badge."), "day",

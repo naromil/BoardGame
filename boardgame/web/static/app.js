@@ -1,6 +1,9 @@
 /* The Table: client. No build step, no libraries. */
 "use strict";
 
+// ?theme=moon|blood|forest tries another colour set (style.css); the default is candlelight
+document.documentElement.dataset.theme = new URLSearchParams(location.search).get("theme") || "";
+
 // ── little helpers ─────────────────────────────────────────────────
 function h(tag, attrs, ...kids) {
   const el = tag.includes(":") ? document.createElementNS("http://www.w3.org/2000/svg", tag.split(":")[1])
@@ -151,304 +154,6 @@ async function pageGames() {
     h("section", {}, head("Games"), list)));
 }
 
-// ── one game: the round table, the feed, the scrubber ─────────────
-const ROLE = {wolf: "Werewolf", villager: "Villager", seer: "Seer", witch: "Witch", hunter: "Hunter", guard: "Guard"};
-const GODS = new Set(["seer", "witch", "hunter", "guard"]);
-const roleClass = (r) => r === "wolf" ? "wolf" : GODS.has(r) ? "god" : "villager";
-
-async function pageGame(id, startAt) {
-  const G = {events: [], nodes: [], idx: -1, follow: true, running: true, pending: null, playing: null,
-             god: true, thoughts: true, seats: [], board: null, turnKey: null};
-  const feed = h("div", {class: "feed"});
-  const boardWrap = h("div", {class: "board"});
-  const range = h("input", {type: "range", min: 0, max: 0, value: 0});
-  const pos = h("span", {class: "pos"});
-  const playBtn = h("button", {class: "ghost", type: "button", text: "▶"});
-  const turn = h("div");
-  const godBox = h("input", {type: "checkbox", checked: true});
-  const thBox = h("input", {type: "checkbox", checked: true});
-  const stopBtn = twoClick("Stop game", "Click again to stop", async () => {
-    try { await api("POST", `/api/games/${id}/stop`); toast("Stopping after the current answer"); } catch (e) { fail(e); }
-  });
-  const delBtn = twoClick("Delete", "Click again to delete", async () => {
-    try { await api("DELETE", `/api/games/${id}`); location.hash = "#/"; } catch (e) { fail(e); }
-  });
-  const title = h("div", {class: "head"}, h("h2", {text: "Game"}), h("div", {class: "rule"}),
-                  h("span", {class: "dim", text: id}));
-  const root = h("div", {});
-  root.append(title, h("div", {class: "gamegrid"},
-    h("section", {}, boardWrap,
-      h("div", {class: "scrub"}, playBtn, range, pos),
-      h("div", {class: "toggles"},
-        h("label", {}, godBox, "God view"), h("label", {}, thBox, "Thoughts"),
-        h("span", {class: "spacer"}), stopBtn, delBtn)),
-    h("section", {}, feed, turn)));
-  $main.append(root);
-
-  godBox.addEventListener("change", () => { G.god = godBox.checked; paintAll(); });
-  thBox.addEventListener("change", () => { root.classList.toggle("nothoughts", !thBox.checked); });
-  range.addEventListener("input", () => { stopPlay(); setIdx(+range.value, true); });
-  playBtn.addEventListener("click", () => G.playing ? stopPlay() : startPlay());
-  const keys = (e) => {
-    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
-    if (e.key === "ArrowRight") { stopPlay(); setIdx(nextShown(G.idx, 1), true); }
-    if (e.key === "ArrowLeft") { stopPlay(); setIdx(nextShown(G.idx, -1), true); }
-  };
-  document.addEventListener("keydown", keys);
-  onLeave(() => document.removeEventListener("keydown", keys));
-
-  function nextShown(i, dir) {
-    let j = i + dir;
-    while (j >= 0 && j < G.events.length && !G.nodes[j]) j += dir;
-    return Math.max(0, Math.min(G.events.length - 1, j));
-  }
-  function startPlay() {
-    if (G.idx >= G.events.length - 1) setIdx(0, true);
-    playBtn.textContent = "❚❚";
-    G.playing = setInterval(() => {
-      if (G.idx >= G.events.length - 1) return stopPlay();
-      setIdx(nextShown(G.idx, 1), true);
-    }, 900);
-  }
-  function stopPlay() { clearInterval(G.playing); G.playing = null; playBtn.textContent = "▶"; }
-  onLeave(stopPlay);
-
-  // state of the table after event i
-  function stateAt(i) {
-    const st = {names: {}, titles: {}, human: {}, roles: null, dead: new Set(), sheriff: null, phase: "",
-                night: false, speaking: null, ballots: null, end: null};
-    for (let k = 0; k <= i && k < G.events.length; k++) {
-      const e = G.events[k];
-      if (e.kind === "start") e.seats.forEach((s) => { st.names[s.seat] = s.name; st.titles[s.seat] = s.title;
-                                                         st.human[s.seat] = s.human; });
-      if (e.kind === "setup") st.roles = e.roles;
-      const tag = e.kind === "phase" ? e.text : ((e.text || "").match(/^\[((?:Night|Day) \d+)\]/) || [])[1];
-      if (tag && tag !== st.phase && tag !== "Game over" || e.kind === "phase") {
-        if (tag !== st.phase) { st.ballots = null; st.speaking = null; }
-        st.phase = tag; st.night = tag.startsWith("Night");
-      }
-      if (e.dead) e.dead.forEach((d) => st.dead.add(d));
-      if ("sheriff" in e) st.sheriff = e.sheriff;
-      if (e.kind === "speech") st.speaking = e.seat;
-      if (e.ballots) { st.ballots = e.ballots; st.speaking = null; }
-      if (e.kind === "end") st.end = e;
-    }
-    return st;
-  }
-  const showRoles = () => G.god;
-
-  function buildBoard(seats) {
-    const n = seats.length, C = 300, R = 200;
-    const pos = {};
-    const s = svg("svg", {viewBox: "0 0 600 600"});
-    s.append(svg("defs", {},
-      svg("marker", {id: "arr", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse"},
-        svg("path", {d: "M0 1 L9 5 L0 9 Z", fill: "#8b7f78"})),
-      svg("marker", {id: "arrTop", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse"},
-        svg("path", {d: "M0 1 L9 5 L0 9 Z", fill: "#d9b25f"})),
-      svg("mask", {id: "moonMask"}, svg("rect", {width: 600, height: 600, fill: "#fff"}),
-        svg("circle", {cx: 309, cy: 226, r: 16, fill: "#000"}))));
-    s.append(svg("circle", {cx: C, cy: C, r: R, fill: "none", stroke: "#312a2d", "stroke-width": 1.2}));
-    s.append(svg("circle", {cx: C, cy: C, r: R - 70, fill: "none", stroke: "#2b2528", "stroke-width": 1}));
-    const center = svg("g", {class: "center"});
-    const moon = svg("circle", {class: "moon", cx: C, cy: 236, r: 20, mask: "url(#moonMask)"});
-    const sun = svg("circle", {class: "sun", cx: C, cy: 236, r: 14});
-    const phase = svg("text", {class: "phase", x: C, y: 300});
-    const sub = svg("text", {class: "sub", x: C, y: 326});
-    center.append(moon, sun, phase, sub);
-    const votes = svg("g", {});
-    s.append(votes, center);
-    const groups = {};
-    seats.forEach((st, i) => {
-      const a = -Math.PI / 2 + (i * 2 * Math.PI) / n;
-      const x = C + R * Math.cos(a), y = C + R * Math.sin(a);
-      pos[st.seat] = [x, y];
-      const g = svg("g", {class: "seat"},
-        svg("circle", {class: "ring", cx: x, cy: y, r: 42}),
-        svg("circle", {class: "disc", cx: x, cy: y, r: 33}),
-        svg("text", {class: "num", x, y}, st.seat),
-        svg("line", {class: "slash", x1: x - 22, y1: y + 22, x2: x + 22, y2: y - 22}),
-        svg("text", {class: "nm", x, y: y + 52}, st.name),
-        svg("text", {class: "role", x, y: y + 67}, ""),
-        svg("g", {class: "badge"}, svg("rect", {x: x + 18, y: y - 38, width: 18, height: 18}),
-            svg("text", {x: x + 27, y: y - 29}, "警")));
-      groups[st.seat] = g;
-      s.append(g);
-    });
-    boardWrap.replaceChildren(s);
-    return {s, pos, groups, moon, sun, phase, sub, votes, C};
-  }
-
-  function paintBoard() {
-    if (!G.board) return;
-    const st = stateAt(G.idx), B = G.board;
-    boardWrap.classList.toggle("night", st.night);
-    B.moon.style.display = st.night ? "" : "none";
-    B.sun.style.display = st.night || !st.phase || st.end ? "none" : "";
-    B.phase.textContent = st.end ? (WIN[st.end.winner] || "Over") : (st.phase || "Dealing");
-    B.sub.textContent = st.end ? "" : st.speaking ? `${st.speaking}号 ${st.names[st.speaking]} speaking`
-                                    : st.ballots ? "the vote" : "";
-    for (const [seat, g] of Object.entries(B.groups)) {
-      const r = st.roles && showRoles() ? st.roles[seat] : null;
-      g.setAttribute("class", ["seat", r ? roleClass(r) : "", st.dead.has(+seat) ? "dead" : "",
-        st.sheriff === +seat ? "sheriff" : "", st.speaking === +seat ? "speaking" : "",
-        st.human[seat] ? "human" : ""].join(" "));
-      g.querySelector(".role").textContent = r ? ROLE[r] : st.human[seat] ? "you" : "";
-    }
-    B.votes.replaceChildren();
-    if (st.ballots) {
-      const tally = {};
-      for (const [v, t] of Object.entries(st.ballots)) if (t !== null) tally[t] = (tally[t] || 0) + 1;
-      const top = Math.max(0, ...Object.values(tally));
-      for (const [v, t] of Object.entries(st.ballots)) {
-        if (t === null || !B.pos[v] || !B.pos[t]) continue;
-        const [x1, y1] = B.pos[v], [x2, y2] = B.pos[t];
-        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-        const cx = mx + (B.C - mx) * 0.35, cy = my + (B.C - my) * 0.35;
-        const sh = (px, py, qx, qy, d) => { const L = Math.hypot(qx - px, qy - py) || 1; return [px + (qx - px) * d / L, py + (qy - py) * d / L]; };
-        const [ax, ay] = sh(x1, y1, cx, cy, 38), [bx, by] = sh(x2, y2, cx, cy, 40);
-        const isTop = tally[t] === top;
-        B.votes.append(svg("path", {class: "vote" + (isTop ? " top" : ""), d: `M${ax} ${ay} Q${cx} ${cy} ${bx} ${by}`,
-                                    "marker-end": isTop ? "url(#arrTop)" : "url(#arr)"}));
-      }
-    }
-  }
-
-  function nodeFor(e) {
-    const st0 = stateAt(0);
-    const strip = (t) => (t || "").replace(/^\[(Day|Night|Setup) \d*\]\s*/, "");
-    if (e.kind === "start" || e.kind === "decision") return null;
-    if (e.kind === "phase") return h("div", {class: "phase" + (e.text.startsWith("Night") ? " night" : ""), text: e.text});
-    if (e.kind === "setup") return h("div", {class: "line secret", text: "Roles dealt: " +
-      Object.entries(e.roles).map(([s, r]) => `${s} ${ROLE[r]}`).join(" · ")});
-    if (e.kind === "speech") {
-      const name = G.seatMap[e.seat]?.name || "";
-      const node = h("div", {class: "speech"},
-        h("div", {class: "who"}, h("span", {class: "n", text: e.seat + "号"}), name,
-          e.label ? h("span", {class: "lb", text: e.label}) : null, h("span", {class: "rl", "data-seat": e.seat})),
-        h("div", {class: "tx", text: e.speech}),
-        e.claim ? h("div", {class: "claim", text: "claims " + e.claim}) : null,
-        e.thought ? h("div", {class: "th", text: "⟨" + e.thought + "⟩"}) : null);
-      return node;
-    }
-    if (e.kind === "end") return h("div", {class: "end", text: `${WIN[e.winner] || e.winner}: ${e.reason}`});
-    if (!e.text) return null;
-    const cls = ["line", e.kind === "death" ? "death" : "", e.secret ? "secret" : "", e.kind === "wolf" ? "wolf" : ""];
-    const node = h("div", {class: cls.join(" ")}, strip(e.text).replace(/ votes: .*$/, e.ballots ? " votes" : ""));
-    if (e.ballots) node.append(h("div", {class: "ballots"},
-      Object.entries(e.ballots).map(([v, t]) => h("span", {text: `${v}→${t === null ? "弃" : t}`}))));
-    return node;
-  }
-
-  function paintRolePills() {
-    const st = stateAt(G.events.length - 1);
-    feed.querySelectorAll(".rl").forEach((el) => {
-      const r = st.roles && G.god ? st.roles[el.dataset.seat] : null;
-      el.replaceChildren(r ? h("span", {class: "pill " + (r === "wolf" ? "wolves" : ""), text: ROLE[r]}) : "");
-    });
-    feed.querySelectorAll(".line.secret").forEach((el) => el.classList.toggle("hidden", !G.god));
-  }
-
-  function setIdx(i, scroll) {
-    G.idx = i;
-    G.follow = i >= G.events.length - 1;
-    range.max = Math.max(0, G.events.length - 1); range.value = i;
-    pos.textContent = `${i + 1} / ${G.events.length}`;
-    let cur = null;
-    G.nodes.forEach((n, k) => {
-      if (!n) return;
-      n.classList.toggle("later", k > i);
-      n.classList.remove("cur");
-      if (k <= i) cur = n;
-    });
-    if (cur && !G.follow) cur.classList.add("cur");
-    if (scroll && cur) cur.scrollIntoView({block: "nearest", behavior: "smooth"});
-    paintBoard();
-  }
-
-  function paintAll() { paintRolePills(); paintBoard(); }
-
-  function addEvents(evs) {
-    for (const e of evs) {
-      G.events.push(e);
-      if (e.kind === "start") {
-        G.seats = e.seats; G.seatMap = Object.fromEntries(e.seats.map((s) => [s.seat, s]));
-        G.hasHuman = e.seats.some((s) => s.human);
-        G.board = buildBoard(e.seats);
-        title.querySelector("h2").textContent = `${e.game || "werewolf"} · ${e.lineup}`;
-      }
-      const n = nodeFor(e);
-      G.nodes.push(n);
-      if (n) feed.append(n);
-    }
-  }
-
-  function paintTurn(p) {
-    const key = p ? p.asked + p.task : null;
-    if (key === G.turnKey) return;
-    G.turnKey = key;
-    turn.replaceChildren();
-    if (!p) return;
-    const [log, status] = p.view.split("\n\n# Current state\n");
-    let choice;
-    const choiceBtns = p.choices ? h("div", {class: "choices"}, p.choices.map((c) => {
-      const label = c === null ? (/vote/i.test(p.task) ? "Abstain" : "No one")
-        : typeof c === "number" ? `${c}号 ${G.seatMap[c]?.name || ""}`
-        : {run: "Run", stay: "Stay out", save: "Save them", no: "Don't save", speak: "Just speak",
-           explode: "Speak, then 自爆", up: "Up from my seat", down: "Down from my seat"}[c] || c;
-      const b = h("button", {type: "button", text: label});
-      b.addEventListener("click", () => { choice = c; [...b.parentNode.children].forEach((x) => x.classList.toggle("on", x === b)); });
-      return b;
-    })) : null;
-    const speech = p.fields.includes("speech") ? h("textarea", {placeholder: "What you say to the table", rows: 4}) : null;
-    const claim = p.fields.includes("claim") ? h("input", {placeholder: "Claim, if this speech claims a role: seer 5:wolf 2:good · witch saved 3 · hunter (blank = none)"}) : null;
-    const send = h("button", {class: "primary", type: "button", text: "Send"});
-    send.addEventListener("click", async () => {
-      if (p.choices && choice === undefined) return toast("Pick one first", true);
-      send.disabled = true;
-      try { await api("POST", `/api/games/${id}/answer`, {speech: speech?.value || "", choice: choice ?? null,
-                                                                claim: claim?.value.trim() || null}); turn.replaceChildren(); }
-      catch (e) { fail(e); send.disabled = false; }
-    });
-    turn.append(h("div", {class: "turn"},
-      h("div", {class: "task", text: p.task}),
-      h("details", {}, h("summary", {text: "What you know"}), h("pre", {text: (status || "").trim()}),
-        h("pre", {text: (log || "").trim()})),
-      speech, claim, choiceBtns, h("div", {class: "btns"}, send)));
-    turn.scrollIntoView({block: "nearest", behavior: "smooth"});
-    speech?.focus({preventScroll: true});
-  }
-
-  async function poll() {
-    try {
-      const r = await api("GET", `/api/games/${id}?since=${G.events.length}`);
-      const follow = G.follow;
-      addEvents(r.events);
-      G.running = r.running;
-      stopBtn.classList.toggle("hidden", !r.running);
-      delBtn.classList.toggle("hidden", r.running);
-      const canGod = !G.hasHuman || !r.running;
-      godBox.disabled = !canGod;
-      if (!canGod && G.god) { G.god = false; godBox.checked = false; }
-      if (r.events.length) {
-        if (G.idx < 0 || follow) setIdx(G.events.length - 1, follow && G.idx >= 0);
-        else { range.max = G.events.length - 1; pos.textContent = `${G.idx + 1} / ${G.events.length}`; }
-        paintRolePills();
-      }
-      paintTurn(r.pending);
-      if (r.error) toast(r.error, true);
-      if (!r.running) clearInterval(timer);
-    } catch (e) { fail(e); clearInterval(timer); }
-  }
-  const timer = setInterval(poll, 1000);
-  onLeave(() => clearInterval(timer));
-  await poll();
-  if (startAt !== undefined && G.events.length) setIdx(Math.min(+startAt, G.events.length - 1), true);
-  // a finished game opens at its end; with a human seated, roles stay hidden until it ends
-  G.god = godBox.checked;
-  paintAll();
-}
-
 // ── profiles ───────────────────────────────────────────────────────
 const AIDS = {1: "no aids", 2: "vote ledger, latest round", 3: "full vote ledger + claim tracker",
               4: "ledger + claim contradictions + world solver, blurred", 5: "ledger + claim contradictions + exact world solver"};
@@ -564,7 +269,7 @@ async function pageLineups(name) {
       ? (auto ? `follows your results: level ${auto.level}, you won ${auto.human_wins} of ${auto.games}. ` : "follows your results, from 3. ")
       : "") + `At ${lv}: ${AIDS[lv]}.`;
   };
-  intSel.addEventListener("change", () => { v.intelligence = parseInt_(intSel.value); paintIntNote(); });
+  intSel.addEventListener("change", () => { v.intelligence = parseInt_(intSel.value); paintIntNote(); placeSeats(); });
   paintIntNote();
   const maxDays = h("input", {value: v.options.max_days ?? "", placeholder: "20", inputmode: "numeric"});
   maxDays.addEventListener("input", () => v.options.max_days = maxDays.value ? +maxDays.value : null);
@@ -576,37 +281,109 @@ async function pageLineups(name) {
       .map(([k, t]) => h("option", {value: k, selected: (v.options.preset || "") === k}, t)));
     const roles = presets[v.options.preset] || Object.values(presets).find((r) => r.length === v.seats.length);
     const n = v.seats.length;
-    if (!roles || roles.length !== n) { comp.className = "comp bad"; comp.textContent = `${n} seats: no preset fits; add or remove seats.`; return; }
+    if (!roles || roles.length !== n) { comp.className = "comp bad"; comp.textContent = `${n} seats: no preset fits; add or remove seats.`; paintCamps(n); return; }
     const count = {}; roles.forEach((r) => count[r] = (count[r] || 0) + 1);
     comp.className = "comp";
     comp.textContent = `${n} seats · ` + Object.entries(count).map(([r, c]) => `${c} ${ROLE[r]}`).join(", ");
+    paintCamps(n, roles);
+  }
+  /** The middle of the table: the signs of the roles this preset deals, one row per camp. */
+  function paintCamps(n, roles) {
+    campNo.textContent = `${n} seats`;
+    const camp = (f) => (roles || []).filter(f).sort();
+    [camp((r) => r === "wolf"), camp((r) => GODS.has(r)), camp((r) => r === "villager")].forEach((rs, k) => {
+      campKey[k].setAttribute("class", "camp " + ["wolf", "god", "villager"][k]);
+      campKey[k].replaceChildren(...rs.map((r, i) => iconPath(ROLE_ICON[r], 24, TB.c + (i - (rs.length - 1) / 2) * 38, TB.c + 4 + k * 38)));
+    });
   }
 
-  const tbody = h("tbody");
-  function paintSeats() {
-    tbody.replaceChildren(...v.seats.map((s, i) => {
-      const who = select([["__human", "— You (human) —"], ...profiles.map((p) => [p.id, `${p.name} · ${p.title || p.id}`])],
-                         s.human ? "__human" : s.profile);
-      who.addEventListener("change", () => {
-        if (who.value === "__human") { v.seats[i] = {human: true, name: "You"}; }
-        else { delete s.human; s.profile = who.value; if (s.name === "You") delete s.name; v.seats[i] = s; }
-        paintSeats();
-      });
-      const nm = h("input", {value: s.name || "", placeholder: s.human ? "You" : profName[s.profile] || ""});
-      nm.addEventListener("input", () => s.name = nm.value || null);
-      const pv = select([["", s.human ? "—" : "default"], ...provOpts], s.provider || "", {disabled: s.human});
-      pv.addEventListener("change", () => s.provider = pv.value || null);
-      const it = select(s.human ? intOpts("no aids").slice(0, 6) : intOpts("lineup's"), s.intelligence ?? "");
-      it.addEventListener("change", () => s.intelligence = parseInt_(it.value));
-      const mv = (d) => () => { const j = i + d; if (j < 0 || j >= v.seats.length) return;
-        [v.seats[i], v.seats[j]] = [v.seats[j], v.seats[i]]; paintSeats(); };
-      return h("tr", {}, h("td", {class: "n", text: i + 1}), h("td", {}, who), h("td", {}, nm), h("td", {}, pv), h("td", {}, it),
-        h("td", {class: "ops"}, h("button", {type: "button", class: "ghost", text: "↑", on: {click: mv(-1)}}),
-          h("button", {type: "button", class: "ghost", text: "↓", on: {click: mv(1)}}),
-          h("button", {type: "button", class: "ghost", text: "✕", on: {click: () => { v.seats.splice(i, 1); paintSeats(); }}})));
-    }));
-    paintComp();
+  // ── the seats, as they will sit: drag to move, click to edit ──
+  const T = drawTable();
+  const wrap = h("div", {class: "board editor"}, T.svg);
+  const campNo = svg("text", {class: "campno", x: TB.c, y: TB.c - 34}), campKey = [0, 1, 2].map((k) => svg("g", {class: "camp"}));
+  T.under.append(campNo, ...campKey);
+  const seatCard = h("div", {class: "seatcard"});
+  const tokens = new Map();   // seat object → token
+  let picked = v.seats[0] || null;
+  const seatName = (s) => s.name || (s.human ? "You" : profName[s.profile] || s.profile || "?");
+  const seatInt = (s) => s.human ? (s.intelligence ? `human · int ${s.intelligence}` : "human")
+    : `int ${s.intelligence ?? v.intelligence ?? 3}`;
+
+  function placeSeats(except) {
+    v.seats.forEach((s, i) => {
+      let t = tokens.get(s);
+      if (!t) { t = seatToken(s); tokens.set(s, t); T.tokens.append(t.g); }
+      t.number(i + 1);
+      t.label(seatName(s), seatInt(s));
+      t.g.setAttribute("class", "seat" + (s.human ? " human" : "") + (s === picked ? " picked" : "") + (s === except ? " held" : ""));
+      if (s !== except) t.moveTo(onRay(i, v.seats.length, TB.seat));
+    });
+    for (const [s, t] of tokens) if (!v.seats.includes(s)) { t.g.remove(); tokens.delete(s); }
   }
+  function seatToken(s) {
+    const t = drawToken({name: seatName(s), human: s.human});
+    t.g.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      e.preventDefault(); t.g.focus({preventScroll: true});
+      const from = tablePoint(T.svg, e), home = onRay(v.seats.indexOf(s), v.seats.length, TB.seat);
+      let held = false;
+      t.g.setPointerCapture(e.pointerId);
+      const move = (m) => {
+        const [x, y] = tablePoint(T.svg, m);
+        if (!held && Math.hypot(x - from[0], y - from[1]) < 6) return;
+        if (!held) { held = true; T.tokens.append(t.g); t.g.setPointerCapture(e.pointerId); }
+        t.moveTo([home[0] + x - from[0], home[1] + y - from[1]]);
+        const n = v.seats.length, turnOf = (Math.atan2(y - TB.c, x - TB.c) + Math.PI / 2) / (2 * Math.PI);
+        const to = ((Math.round(turnOf * n) % n) + n) % n, at = v.seats.indexOf(s);
+        if (to !== at) { v.seats.splice(at, 1); v.seats.splice(to, 0, s); }
+        placeSeats(s);
+      };
+      const up = () => {
+        t.g.removeEventListener("pointermove", move);
+        t.g.removeEventListener("pointerup", up); t.g.removeEventListener("pointercancel", up);
+        picked = s; paintSeats(); t.g.focus({preventScroll: true});
+      };
+      t.g.addEventListener("pointermove", move);
+      t.g.addEventListener("pointerup", up); t.g.addEventListener("pointercancel", up);
+    });
+    t.g.addEventListener("keydown", (e) => {
+      const d = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[e.key];
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); picked = s; paintSeats(); }
+      if (!d) return;
+      e.preventDefault();
+      const at = v.seats.indexOf(s), to = (at + d + v.seats.length) % v.seats.length;
+      v.seats.splice(at, 1); v.seats.splice(to, 0, s); picked = s; paintSeats();
+    });
+    return t;
+  }
+
+  function paintSeatCard() {
+    const s = picked;
+    if (!s) return seatCard.replaceChildren(h("p", {class: "dim", text: "Add a seat to begin."}));
+    const who = select([["__human", "You (human)"], ...profiles.map((p) => [p.id, `${p.name} · ${p.title || p.id}`])],
+                       s.human ? "__human" : s.profile);
+    who.addEventListener("change", () => {
+      if (who.value === "__human") { for (const k of Object.keys(s)) delete s[k]; s.human = true; s.name = "You"; }
+      else { if (s.human) { delete s.human; delete s.intelligence; if (s.name === "You") delete s.name; } s.profile = who.value; }
+      paintSeats();
+    });
+    const nm = h("input", {value: s.name || "", placeholder: s.human ? "You" : profName[s.profile] || ""});
+    nm.addEventListener("input", () => { s.name = nm.value || null; placeSeats(); });
+    const pv = select([["", s.human ? "—" : "default"], ...provOpts], s.provider || "", {disabled: s.human});
+    pv.addEventListener("change", () => s.provider = pv.value || null);
+    const it = select(s.human ? intOpts("no aids").slice(0, 6) : intOpts("lineup's"), s.intelligence ?? "");
+    it.addEventListener("change", () => { s.intelligence = parseInt_(it.value); placeSeats(); });
+    const about = profiles.find((p) => p.id === s.profile);
+    seatCard.replaceChildren(
+      h("div", {class: "sct"}, h("b", {text: `${v.seats.indexOf(s) + 1}号 ${seatName(s)}`}), h("span", {class: "spacer"}),
+        iconButton("close", "Remove this seat", () => {
+          const i = v.seats.indexOf(s); v.seats.splice(i, 1); picked = v.seats[Math.min(i, v.seats.length - 1)] || null; paintSeats(); })),
+      field("Player", who), field("Name", nm),
+      h("div", {class: "row"}, field("Provider", pv), field("Intelligence", it)),
+      !s.human && about?.persona ? h("p", {class: "aidnote", text: about.persona}) : null);
+  }
+
+  function paintSeats() { placeSeats(); paintSeatCard(); paintComp(); }
   paintSeats();
 
   const doSave = async () => {
@@ -627,7 +404,12 @@ async function pageLineups(name) {
   const del = isNew ? null : twoClick("Delete", "Click again to delete", async () => {
     try { await api("DELETE", "/api/lineups/" + name); location.hash = "#/lineups"; } catch (e) { fail(e); } });
 
-  right.append(head(isNew ? "New lineup" : name), h("div", {class: "panel"},
+  const addSeat = h("button", {type: "button", on: {click: () => {
+        const free = profiles.find((p) => !v.seats.some((s) => s.profile === p.id)) || profiles[0];
+        const s = {profile: free?.id}; v.seats.push(s); picked = s; paintSeats(); }}}, icon("plus", 12), " Seat");
+  right.append(head(isNew ? "New lineup" : name, addSeat), comp,
+    h("div", {class: "seating"}, wrap, seatCard),
+    h("div", {style: "height:20px"}), h("div", {class: "panel"},
     h("div", {class: "row"}, field("Name (file name)", nameIn), field("Game", gameSel)),
     field("Description", descIn),
     h("div", {class: "row"}, field("Speech", langSel), field("Default provider", defSel, "for seats and profiles that set none")),
@@ -635,11 +417,6 @@ async function pageLineups(name) {
       h("label", {class: "f"}, "Sheriff election", h("span", {}, sheriff)),
       h("label", {class: "f"}, "自爆 allowed", h("span", {}, selfDestruct))),
     field("Intelligence", intSel, null), intNote,
-    comp,
-    h("h2", {style: "margin-top:8px", text: "Seats"}),
-    h("table", {class: "seats-table"}, h("thead", {}, h("tr", {}, ["#", "Player", "Name", "Provider", "Intelligence", ""].map((t) => h("th", {text: t})))), tbody),
-    h("div", {class: "btns", style: "margin:10px 0 16px"}, h("button", {type: "button", class: "ghost", text: "+ Seat", on: {click: () => {
-      v.seats.push({profile: profiles[0]?.id}); paintSeats(); }}})),
     h("div", {class: "btns"}, save, play, del)));
 }
 

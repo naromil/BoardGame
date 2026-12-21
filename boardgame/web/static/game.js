@@ -1,0 +1,575 @@
+/* One game: the round table with speeches, votes and night actions on it, the phase timeline, the feed. */
+"use strict";
+
+const ROLE = {wolf: "Werewolf", villager: "Villager", seer: "Seer", witch: "Witch", hunter: "Hunter", guard: "Guard"};
+const GODS = new Set(["seer", "witch", "hunter", "guard"]);
+const roleClass = (r) => r === "wolf" ? "wolf" : GODS.has(r) ? "god" : "villager";
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+
+/** Games logged before night actions were structured carry them only as text. */
+function readOldAction(e) {
+  if (!e.secret || e.act || e.whisper || !e.to) return;
+  const t = e.text || "", find = (re) => t.match(re);
+  let m;
+  if ((m = find(/Wolf Seat (\d+) \(.*?\) whispered: ([^]*) \(proposes (?:Seat (\d+)|nobody)/)))
+    e.whisper = {seat: +m[1], speech: m[2], target: m[3] ? +m[3] : null};
+  else if ((m = find(/The wolves kill Seat (\d+)/))) e.act = {do: "kill", by: e.to, target: +m[1]};
+  else if ((m = find(/You checked Seat (\d+) .*: (a werewolf|good)/)))
+    e.act = {do: "check", by: e.to, target: +m[1], wolf: m[2] !== "good"};
+  else if ((m = find(/You (saved|poisoned|protected) Seat (\d+)/)))
+    e.act = {do: {saved: "save", poisoned: "poison", protected: "guard"}[m[1]], by: e.to, target: +m[2]};
+}
+
+/** Ballots by target, most votes first; the sheriff's vote weighs 1.5. */
+function tallyOf(ballots, sheriff) {
+  const by = new Map(), abstain = [];
+  for (const [v, t] of Object.entries(ballots)) {
+    if (t === null) { abstain.push(+v); continue; }
+    if (!by.has(t)) by.set(t, {target: t, voters: [], count: 0});
+    const row = by.get(t);
+    row.voters.push(+v); row.count += +v === sheriff ? 1.5 : 1;
+  }
+  const rows = [...by.values()].sort((a, b) => b.count - a.count || a.target - b.target);
+  rows.forEach((r) => r.top = r.count === rows[0].count);
+  return {rows, abstain};
+}
+
+async function pageGame(id, startAt) {
+  const G = {events: [], nodes: [], phases: [], idx: -1, follow: true, running: true, playing: null, asking: [],
+             god: true, seats: [], seatMap: {}, board: null, turnKey: null, picked: null};
+  const feed = h("div", {class: "feed"});
+  const waitLine = h("div", {class: "waitline hidden"});
+  const card = h("div", {class: "cardspot"});
+  const boardWrap = h("div", {class: "board"});
+  const track = h("div", {class: "track", tabindex: 0, role: "slider", "aria-label": "Timeline"});
+  const cursor = h("div", {class: "cursor"});
+  const pos = h("span", {class: "pos"});
+  const playBtn = iconButton("play", "Play", () => G.playing ? stopPlay() : startPlay(), "");
+  const turn = h("div");
+  const godBox = h("input", {type: "checkbox", checked: true});
+  const thBox = h("input", {type: "checkbox", checked: true});
+  const stopBtn = twoClick("Stop game", "Click again to stop", async () => {
+    try { await api("POST", `/api/games/${id}/stop`); toast("Stopping after the current answer"); } catch (e) { fail(e); }
+  });
+  const delBtn = twoClick("Delete", "Click again to delete", async () => {
+    try { await api("DELETE", `/api/games/${id}`); location.hash = "#/"; } catch (e) { fail(e); }
+  });
+  const title = h("div", {class: "head"}, h("h2", {text: "Game"}), h("div", {class: "rule"}),
+                  h("span", {class: "dim", text: id}));
+  const root = h("div", {});
+  root.append(title, h("div", {class: "gamegrid"},
+    h("section", {class: "tableside"}, boardWrap,
+      h("div", {class: "scrub"}, playBtn, track, pos),
+      h("div", {class: "toggles"},
+        h("label", {}, godBox, "God view"), h("label", {}, thBox, "Thoughts"),
+        h("span", {class: "spacer"}), stopBtn, delBtn)),
+    h("section", {}, card, feed, waitLine, turn)));
+  $main.append(root);
+
+  godBox.addEventListener("change", () => { G.god = godBox.checked; paintAll(); });
+  thBox.addEventListener("change", () => { root.classList.toggle("nothoughts", !thBox.checked); });
+  const keys = (e) => {
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+    if (e.key === "ArrowRight") { stopPlay(); setIdx(nextShown(G.idx, 1), true); }
+    if (e.key === "ArrowLeft") { stopPlay(); setIdx(nextShown(G.idx, -1), true); }
+    if (e.key === "Escape" && G.picked) pick(null);
+  };
+  document.addEventListener("keydown", keys);
+  onLeave(() => document.removeEventListener("keydown", keys));
+
+  function nextShown(i, dir) {
+    let j = i + dir;
+    while (j >= 0 && j < G.events.length && !G.nodes[j]) j += dir;
+    return Math.max(0, Math.min(G.events.length - 1, j));
+  }
+  function setPlayIcon(name, label) {
+    playBtn.replaceChildren(icon(name)); playBtn.title = label; playBtn.setAttribute("aria-label", label);
+  }
+  function startPlay() {
+    if (G.idx >= G.events.length - 1) setIdx(0, true);
+    setPlayIcon("pause", "Pause");
+    G.playing = setInterval(() => {
+      if (G.idx >= G.events.length - 1) return stopPlay();
+      setIdx(nextShown(G.idx, 1), true);
+    }, 900);
+  }
+  function stopPlay() { clearInterval(G.playing); G.playing = null; setPlayIcon("play", "Play"); }
+  onLeave(stopPlay);
+
+  // ── the state of the table after event i ─────────────────────────
+  function stateAt(i) {
+    const st = {roles: null, dead: new Set(), sheriff: null, phase: "", night: false, say: null, act: null,
+                marks: [], vote: null, end: null, exploded: null};
+    for (let k = 0; k <= i && k < G.events.length; k++) {
+      const e = G.events[k];
+      if (e.kind === "setup") st.roles = e.roles;
+      if (G.phases[k] !== st.phase) {
+        st.phase = G.phases[k]; st.night = st.phase.startsWith("Night");
+        st.vote = st.say = null; st.marks = [];
+      }
+      st.act = null;
+      if (e.dead) { e.dead.forEach((d) => st.dead.add(d)); st.say = null; }
+      if ("sheriff" in e) st.sheriff = e.sheriff;
+      if (e.kind === "speech") { st.say = {k, seat: e.seat, text: e.speech, claim: e.claim}; st.vote = null; }
+      if (e.whisper) st.say = {k, seat: e.whisper.seat, text: e.whisper.speech || "……", whisper: true, target: e.whisper.target};
+      if (e.act && e.act.target) { st.act = {k, ...e.act}; st.marks.push(st.act); st.say = null; }
+      if (e.ballots) { st.vote = {k, ballots: e.ballots, label: voteLabel(e), sheriff: st.sheriff}; st.say = null; }
+      if (e.exploded) st.exploded = {k, seat: e.exploded}; else if (e.kind !== "info") st.exploded = null;
+      if (e.kind === "end") st.end = e;
+    }
+    return st;
+  }
+  const voteLabel = (e) => (e.text || "").replace(/^\[.*?\]\s*/, "").replace(/ votes: .*$/, "");
+  const who = (s) => `${s}号 ${G.seatMap[s]?.name || ""}`;
+
+  // ── the board ────────────────────────────────────────────────────
+  function buildBoard(seats) {
+    const T = drawTable(), n = seats.length, at = {}, tokens = {};
+    const tail = svg("path", {class: "tail"});
+    const badge = svg("g", {class: "badge"}, svg("path", {d: "M0 -14L12 -9V2C12 9 6 13 0 16C-6 13 -12 9 -12 2V-9Z"}),
+                      svg("text", {y: 1}, "警"));
+    const lines = svg("g", {}), marks = svg("g", {}), counts = svg("g", {}), waits = svg("g", {});
+    T.under.append(lines, tail);
+    T.over.append(marks, counts, waits, badge);
+    const moon = svg("path", {class: "moon", d: "M66 38A24 24 0 1 0 82 74A19 19 0 0 1 66 38Z"});
+    const sun = svg("g", {class: "sun"}, svg("circle", {cx: 60, cy: 60, r: 13}),
+      svg("path", {d: Array.from({length: 8}, (_, k) => { const a = k * Math.PI / 4, c = Math.cos(a), s = Math.sin(a);
+        return `M${60 + 19 * c} ${60 + 19 * s}L${60 + 25 * c} ${60 + 25 * s}`; }).join("")}));
+    const phase = svg("text", {class: "phase", x: 98, y: 58});
+    const sub1 = svg("text", {class: "sub", x: 98, y: 78}), sub2 = svg("text", {class: "sub faint", x: 98, y: 95});
+    T.corner.append(moon, sun, phase, sub1, sub2);
+    seats.forEach((st, i) => {
+      const t = drawToken(st);
+      t.number(st.seat);
+      t.moveTo(onRay(i, n, TB.seat));
+      t.g.addEventListener("click", () => pick(G.picked === st.seat ? null : st.seat));
+      t.g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(G.picked === st.seat ? null : st.seat); } });
+      tokens[st.seat] = t; at[st.seat] = i;
+      T.tokens.append(t.g);
+    });
+    const bubble = h("div", {class: "bubble"});
+    boardWrap.replaceChildren(T.svg, bubble);
+    return {...T, n, at, tokens, tail, badge, lines, marks, counts, waits, moon, sun, phase, sub1, sub2, bubble,
+            key: {}};
+  }
+  /** A point in front of a seat: d units from the centre, t units sideways. */
+  const front = (seat, d, t = 0) => onRay(G.board.at[seat], G.board.n, d, t);
+  /** Repaints a layer only when what it shows has changed, so its entrance plays once. */
+  function once(layer, key, paint) {
+    if (G.board.key[layer] === key) return;
+    G.board.key[layer] = key; paint();
+  }
+  const curve = ([x1, y1], [x2, y2]) => {
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, pull = .38;
+    return `M${x1} ${y1}Q${mx + (TB.c - mx) * pull} ${my + (TB.c - my) * pull} ${x2} ${y2}`;
+  };
+  const arrowHead = ([x, y], seat, cls) => {
+    const a = seatAngle(G.board.at[seat], G.board.n) * 180 / Math.PI;
+    return svg("path", {class: cls, d: "M0 0L-11 -6L-8 0L-11 6Z", transform: `translate(${x} ${y}) rotate(${a})`});
+  };
+
+  function paintBoard() {
+    const B = G.board;
+    if (!B) return;
+    const st = stateAt(G.idx), god = G.god;
+    const live = G.running && G.follow ? G.asking : [];
+    boardWrap.classList.toggle("night", st.night);
+    boardWrap.classList.toggle("picking", !!G.picked);
+    B.moon.style.opacity = st.night ? 1 : 0;
+    B.sun.style.opacity = st.night || !st.phase || st.end ? 0 : 1;
+    B.phase.textContent = st.end ? (WIN[st.end.winner] || "Over") : (st.phase || "Dealing");
+    const [c1, c2] = caption(st, live);
+    B.sub1.textContent = c1; B.sub2.textContent = c2;
+
+    const winners = st.end && st.roles && god && ["good", "wolves"].includes(st.end.winner) ? st.end.winner : null;
+    for (const [seat, t] of Object.entries(B.tokens)) {
+      const r = st.roles && god ? st.roles[seat] : null, s = +seat;
+      t.g.setAttribute("class", ["seat", r ? roleClass(r) : "", st.dead.has(s) ? "dead" : "",
+        st.say?.seat === s ? "speaking" : "", live.some((a) => a.seat === s) ? "thinking" : "",
+        G.picked === s ? "picked" : "", winners && (r === "wolf") === (winners === "wolves") ? "won" : "",
+        G.seatMap[seat].human ? "human" : ""].join(" "));
+      t.role_(r);
+      t.label(G.seatMap[seat].name, r ? ROLE[r] : G.seatMap[seat].human ? "human" : "");
+    }
+
+    // the badge is one object that travels
+    B.badge.classList.toggle("on", !!st.sheriff);
+    if (st.sheriff) { const [x, y] = front(st.sheriff, TB.seat); B.badge.style.transform = `translate(${x + 29}px, ${y - 27}px)`; }
+
+    once("say", st.say ? st.say.k + "" : "", () => paintBubble(st.say));
+    once("marks", god ? st.marks.map((m) => m.k).join() : "", () => paintMarks(god ? st.marks : []));
+    once("lines", st.vote ? "v" + st.vote.k : st.act && god ? "a" + st.act.k : "", () => {
+      B.lines.replaceChildren(); B.counts.replaceChildren();
+      if (st.vote) paintVote(st.vote); else if (st.act && god) paintActLine(st.act);
+    });
+    once("waits", live.map((a) => a.seat).join() + "|" + (st.say?.seat ?? ""), () => B.waits.replaceChildren(...live.map((a) => {
+      const [x, y] = front(a.seat, 194, st.say?.seat === a.seat ? 48 : 0);   // clear of their own bubble's tail
+      return svg("g", {class: "wait", transform: `translate(${x} ${y})`}, svg("rect", {x: -23, y: -12, width: 46, height: 24}),
+        [-11, 0, 11].map((dx, k) => svg("circle", {cx: dx, r: 3.4, style: `animation-delay:${k * .22}s`})));
+    })));
+    once("boom", st.exploded ? st.exploded.k + "" : "", () => {
+      if (!st.exploded) return;
+      const [x, y] = front(st.exploded.seat, TB.seat);
+      const ring = svg("circle", {class: "boom", cx: x, cy: y, r: TB.r});
+      ring.addEventListener("animationend", () => ring.remove());
+      B.top.append(ring);
+    });
+  }
+
+  function caption(st, live) {
+    if (st.end) return [st.end.reason, ""];
+    if (live.length === 1) return [who(live[0].seat), `${live[0].doing} · ${secs(live[0])}`];
+    if (live.length) return [`${live.length} players`, `${live[0].doing} · ${secs(live[0])}`];
+    if (st.act && G.god) {
+      const a = st.act, by = a.by.length > 1 ? "The wolves" : who(a.by[0]);
+      return [`${by} → ${who(a.target)}`, {kill: "wolf kill", check: a.wolf ? "checked: a werewolf" : "checked: good",
+              save: "saved with the antidote", poison: "poisoned", guard: "protected", shoot: "hunter's shot"}[a.do]];
+    }
+    if (st.say) return [who(st.say.seat), st.say.whisper ? "whispers to the wolves" : "speaking"];
+    if (st.vote) return [st.vote.label.replace(/^Day \d+ /, ""), ""];
+    return ["", ""];
+  }
+  /** A night action as one sentence naming who did it to whom. */
+  function actText(a) {
+    const by = a.by.length > 1 ? "The wolves" : who(a.by[0]), to = who(a.target);
+    return {kill: `${by} attack${a.by.length > 1 ? "" : "s"} ${to}`, check: `${by} checks ${to}: ${a.wolf ? "a werewolf" : "good"}`,
+            save: `${by} saves ${to} with the antidote`, poison: `${by} poisons ${to}`, guard: `${by} protects ${to}`}[a.do];
+  }
+  const secs = (a) => Math.max(0, Math.round(Date.now() / 1000 - a.since)) + "s";
+
+  function paintBubble(say) {
+    const B = G.board, b = B.bubble;
+    B.tail.setAttribute("d", "");
+    b.className = "bubble";
+    if (!say) return;
+    const [x, y] = front(say.seat, 42), a = seatAngle(B.at[say.seat], B.n);
+    const fresh = B.tail.cloneNode();   // a new node, so it fades in with the bubble each time
+    B.tail.replaceWith(fresh); B.tail = fresh;
+    const nx = -Math.sin(a) * 26, ny = Math.cos(a) * 26, [tx, ty] = front(say.seat, TB.seat - 50);
+    B.tail.setAttribute("d", `M${x + nx} ${y + ny}L${tx} ${ty}L${x - nx} ${y - ny}Z`);
+    b.style.left = x / TB.size * 100 + "%"; b.style.top = y / TB.size * 100 + "%";
+    b.replaceChildren(h("div", {class: "from"}, h("b", {text: who(say.seat)}),
+        say.whisper ? `  proposes ${say.target ? who(say.target) : "no kill"}` : null,
+        say.claim ? h("span", {class: "cl", text: "claims " + say.claim}) : null),
+      h("div", {class: "said", text: say.text}));
+    const said = b.lastChild;
+    const more = () => b.classList.toggle("long", said.scrollTop + said.clientHeight < said.scrollHeight - 2);
+    said.addEventListener("scroll", more);
+    void b.offsetWidth;   // restart the entrance
+    b.classList.add("on"); b.classList.toggle("whisper", !!say.whisper);
+    more();
+    B.tail.setAttribute("class", "tail" + (say.whisper ? " whisper" : ""));
+  }
+
+  function paintMarks(marks) {
+    const B = G.board, per = {}, kept = new Map([...B.marks.children].map((el) => [el.dataset.k, el]));
+    marks.forEach((m) => (per[m.target] = per[m.target] || []).push(m));
+    const out = [];
+    for (const [seat, ms] of Object.entries(per)) ms.forEach((m, j) => {
+      const [x, y] = front(seat, 192, (j - (ms.length - 1) / 2) * 36);
+      const [name, cls, words] = ACT[m.do];
+      let el = kept.get(String(m.k));
+      if (!el) {
+        el = svg("g", {class: `mark ${cls}` + (m.do === "check" ? (m.wolf ? " bad" : " fine") : ""), "data-k": m.k},
+          svg("title", {}, `${who(seat)}: ${words}` + (m.do === "check" ? (m.wolf ? ", a werewolf" : ", good") : "")),
+          svg("rect", {x: -15, y: -15, width: 30, height: 30}), iconPath(name, 20));
+      }
+      el.style.transform = `translate(${x}px, ${y}px)`;
+      out.push(el);
+    });
+    B.marks.replaceChildren(...out);
+  }
+
+  function paintActLine(a) {
+    const cls = "actline " + ACT[a.do][1];
+    a.by.filter((s) => s !== a.target).forEach((s) => {
+      G.board.lines.append(svg("path", {class: cls, pathLength: 1, d: curve(front(s, 214), front(a.target, 170))}));
+    });
+  }
+
+  function paintVote(v) {
+    const B = G.board, {rows, abstain} = tallyOf(v.ballots, v.sheriff);
+    let order = 0;
+    for (const row of [...rows].reverse()) for (const s of row.voters) {   // the leading pile lands last, on top
+      const end = front(row.target, 172), delay = `animation-delay:${order++ * 70}ms`;
+      B.lines.append(svg("path", {class: "vote" + (row.top ? " top" : ""), pathLength: 1, style: delay, d: curve(front(s, 214), end)}));
+      const tip = arrowHead(end, row.target, "tip" + (row.top ? " top" : ""));
+      tip.style.animationDelay = `${order * 70 + 260}ms`;
+      B.lines.append(tip);
+    }
+    const tile = (seat, cls, kid, k, side = 0) => {
+      const [x, y] = front(seat, 192, side);
+      const g = svg("g", {class: "count " + cls, transform: `translate(${x} ${y})`}, svg("g", {}, kid));
+      g.firstChild.style.animationDelay = `${k}ms`;
+      return g;
+    };
+    rows.forEach((r) => B.counts.append(tile(r.target, r.top ? "top" : "",
+      [svg("rect", {x: -16, y: -14, width: 32, height: 28}), svg("text", {y: 1}, r.count)], order * 70 + 200)));
+    abstain.forEach((s) => B.counts.append(tile(s, "none", [svg("title", {}, `${who(s)} abstains`), iconPath("abstain", 22)], 100,
+      rows.some((r) => r.target === s) ? 36 : 0)));   // beside their own count, if they have one
+  }
+
+  // ── following one player ─────────────────────────────────────────
+  function pick(seat) { G.picked = seat; paintBoard(); paintCard(); paintFollow(); }
+
+  function touches(e, seat) {
+    return e.seat === seat || e.whisper?.seat === seat || e.act?.target === seat || !!e.act?.by.includes(seat)
+      || !!e.dead?.includes(seat) || e.sheriff === seat || !!(e.ballots && (seat in e.ballots || Object.values(e.ballots).includes(seat)));
+  }
+  function paintFollow() {
+    feed.classList.toggle("following", !!G.picked);
+    G.nodes.forEach((n, k) => n && n.classList.toggle("mine", !!G.picked && touches(G.events[k], G.picked)));
+    feed.querySelectorAll(".ballots [data-v]").forEach((el) => el.classList.toggle("me", +el.dataset.v === G.picked));
+  }
+
+  function paintCard() {
+    const s = G.seatMap[G.picked];
+    if (!s) return card.replaceChildren();
+    const st = stateAt(G.idx), role = st.roles && G.god ? st.roles[s.seat] : null;
+    const voted = [], against = [], claims = [];
+    let spoke = 0, chars = 0;
+    for (let k = 0; k <= G.idx; k++) {
+      const e = G.events[k], day = (G.phases[k] || "").replace("Day ", "D").replace("Night ", "N");
+      if (e.kind === "speech" && e.seat === s.seat) {
+        spoke++; chars += e.speech.length;
+        if (e.claim) claims.push(`${day} ${e.claim}`);
+      }
+      if (!e.ballots) continue;
+      const when = day + (voteLabel(e).includes("sheriff") ? " sheriff" : "") + (voteLabel(e).includes("(PK)") ? " PK" : "");
+      if (s.seat in e.ballots) voted.push(`${when} → ${e.ballots[s.seat] ?? "abstained"}`);
+      const from = Object.entries(e.ballots).filter(([, t]) => t === s.seat).map(([v]) => v);
+      if (from.length) against.push(`${when} by ${from.join(", ")}`);
+    }
+    const row = (k, v) => v ? [h("dt", {text: k}), h("dd", {text: v})] : null;
+    card.replaceChildren(h("div", {class: "pcard" + (role ? " " + roleClass(role) : "")},
+      h("div", {class: "pt"}, h("b", {text: who(s.seat)}), h("span", {class: "dim", text: s.title || (s.human ? "human" : "")}),
+        role ? h("span", {class: "pill " + (role === "wolf" ? "wolves" : ""), text: ROLE[role]}) : null,
+        st.dead.has(s.seat) ? h("span", {class: "pill", text: "dead"}) : null,
+        h("span", {class: "spacer"}), iconButton("close", "Stop following", () => pick(null))),
+      h("dl", {}, row("intelligence", [s.intelligence, s.auto ? "auto" : "", s.provider].filter(Boolean).join(" · ")),
+        row("claimed", claims.join(" · ")), row("voted", voted.join(" · ") || "not yet"),
+        row("voted against", against.join(" · ") || "no one yet"),
+        row("spoke", spoke ? `${spoke} time${spoke > 1 ? "s" : ""} · ${chars} characters` : "not yet"))));
+  }
+
+  // ── the feed ─────────────────────────────────────────────────────
+  function nodeFor(e) {
+    const strip = (t) => (t || "").replace(/^\[(Day|Night|Setup) \d*\]\s*/, "");
+    if (e.kind === "start" || e.kind === "decision") return null;
+    if (e.kind === "phase") return h("div", {class: "phase" + (e.text.startsWith("Night") ? " night" : ""), text: e.text});
+    if (e.kind === "setup") return h("div", {class: "line secret", text: "Roles dealt: " +
+      Object.entries(e.roles).map(([s, r]) => `${s} ${ROLE[r]}`).join(" · ")});
+    if (e.kind === "speech" || e.whisper) {
+      const w = e.whisper, seat = w ? w.seat : e.seat;
+      return h("div", {class: "speech" + (w ? " line secret wolf" : "")},
+        h("div", {class: "who"}, h("span", {class: "n", text: seat + "号"}), G.seatMap[seat]?.name || "",
+          w ? h("span", {class: "lb", text: `whispers, for ${w.target ? who(w.target) : "no kill"}`}) : null,
+          e.label ? h("span", {class: "lb", text: e.label}) : null, w ? null : h("span", {class: "rl", "data-seat": seat})),
+        h("div", {class: "tx", text: w ? w.speech : e.speech}),
+        e.claim ? h("div", {class: "claim", text: "claims " + e.claim}) : null,
+        e.thought ? h("div", {class: "th", text: "⟨" + e.thought + "⟩"}) : null);
+    }
+    if (e.kind === "end") return h("div", {class: "end", text: `${WIN[e.winner] || e.winner}: ${e.reason}`});
+    if (!e.text) return null;
+    if (e.ballots) {
+      const {rows, abstain} = tallyOf(e.ballots, stateAt(G.events.length - 1).sheriff);
+      const v = (s) => h("span", {"data-v": s, text: s});
+      return h("div", {class: "line"}, voteLabel(e), h("div", {class: "ballots"},
+        rows.map((r) => h("div", {class: r.top ? "top" : ""}, h("b", {"data-v": r.target, text: r.target}), h("i", {text: "←"}),
+          r.voters.map(v), h("em", {text: r.count}))),
+        abstain.length ? h("div", {}, h("u", {text: "abstain"}), abstain.map(v)) : null));
+    }
+    const cls = ["line", e.kind === "death" ? "death" : "", e.secret ? "secret" : "", e.kind === "wolf" ? "wolf" : ""];
+    return h("div", {class: cls.join(" ")},
+      e.act ? h("span", {class: "sign " + ACT[e.act.do][1]}, icon(ACT[e.act.do][0], 15)) : null,
+      e.secret && e.act?.target ? actText(e.act) + "." : strip(e.text));
+  }
+
+  function paintRolePills() {
+    const st = stateAt(G.events.length - 1);
+    feed.querySelectorAll(".rl").forEach((el) => {
+      const r = st.roles && G.god ? st.roles[el.dataset.seat] : null;
+      el.replaceChildren(r ? h("span", {class: "pill " + (r === "wolf" ? "wolves" : ""), text: ROLE[r]}) : "");
+    });
+    feed.querySelectorAll(".line.secret").forEach((el) => el.classList.toggle("hidden", !G.god));
+  }
+
+  // ── the timeline: one block per phase, as wide as it is long ─────
+  let blocks = [];
+  function buildTimeline() {
+    blocks = [];
+    G.events.forEach((e, k) => {
+      const label = G.phases[k];
+      if (!blocks.length || (label !== blocks[blocks.length - 1].label && blocks[blocks.length - 1].label !== ""))
+        blocks.push({label, start: k, shown: [], marks: [], sheriff: false});
+      const b = blocks[blocks.length - 1];
+      if (!b.label) { b.label = label; b.start = k; }
+      if (!G.nodes[k]) return;
+      b.shown.push(k);
+      if (/Sheriff election \(/.test(e.text || "")) b.sheriff = true;
+      if (e.dead) b.marks.push([k, "dead", `${e.dead.map(who).join(", ")} died`]);
+      if (e.ballots) b.marks.push([k, "voted", voteLabel(e)]);
+    });
+    blocks = blocks.filter((b) => b.shown.length);
+    track.replaceChildren(...blocks.map((b) => {
+      const night = b.label.startsWith("Night"), over = b.label === "Game over";
+      const el = h("div", {class: "blk" + (night ? " night" : over ? " over" : ""), style: `flex-grow:${Math.max(3, b.shown.length)}`, title: b.label},
+        h("span", {class: "bl", text: night ? b.label.replace("Night ", "N") : over ? "End" : b.label + (b.sheriff ? " · sheriff" : "")}),
+        b.marks.map(([k, cls, t]) => h("i", {class: "tick " + cls, title: t, "data-k": k,
+                                              style: `left:${(b.shown.indexOf(k) + .5) / b.shown.length * 100}%`})));
+      b.el = el;
+      return el;
+    }), cursor);
+    paintCursor();
+  }
+  function paintCursor() {
+    const b = blocks.findLast((x) => x.start <= G.idx) || blocks[0];
+    if (!b) return;
+    const at = b.shown.findLastIndex((k) => k <= G.idx);
+    blocks.forEach((x) => { x.el.classList.toggle("here", x === b); x.el.classList.toggle("ahead", x.start > G.idx); });
+    cursor.style.left = (b.el.offsetLeft + (Math.max(0, at) + .5) / b.shown.length * b.el.offsetWidth) / (track.clientWidth || 1) * 100 + "%";
+    pos.textContent = `${b.label} · ${at + 1}/${b.shown.length}`;
+    track.setAttribute("aria-valuetext", pos.textContent);
+  }
+  function idxAt(clientX) {
+    const x = clientX - track.getBoundingClientRect().left;
+    const b = blocks.find((q) => x < q.el.offsetLeft + q.el.offsetWidth) || blocks[blocks.length - 1];
+    const k = Math.floor((x - b.el.offsetLeft) / b.el.offsetWidth * b.shown.length);
+    return b.shown[Math.max(0, Math.min(b.shown.length - 1, k))];
+  }
+  track.addEventListener("pointerdown", (e) => {
+    if (!blocks.length || e.button) return;
+    stopPlay();
+    const x0 = e.clientX, tick = e.target.closest(".tick"), blk = blocks.find((b) => b.el === e.target.closest(".blk"));
+    let dragging = false;
+    track.setPointerCapture(e.pointerId);
+    const move = (m) => {
+      if (!dragging && Math.abs(m.clientX - x0) < 4) return;
+      dragging = true; setIdx(idxAt(m.clientX), true);
+    };
+    const up = () => {
+      track.removeEventListener("pointermove", move);
+      if (dragging) return;
+      setIdx(tick ? +tick.dataset.k : blk ? blk.shown.find((k) => k >= blk.start) : idxAt(x0), true);
+    };
+    track.addEventListener("pointermove", move);
+    track.addEventListener("pointerup", up, {once: true});
+    track.addEventListener("pointercancel", () => { dragging = true; up(); }, {once: true});
+  });
+  window.addEventListener("resize", paintCursor);
+  onLeave(() => window.removeEventListener("resize", paintCursor));
+
+  function setIdx(i, scroll) {
+    G.idx = i;
+    G.follow = i >= G.events.length - 1;
+    let cur = null;
+    G.nodes.forEach((n, k) => {
+      if (!n) return;
+      n.classList.toggle("later", k > i);
+      n.classList.remove("cur");
+      if (k <= i) cur = n;
+    });
+    if (cur && !G.follow) cur.classList.add("cur");
+    if (scroll && cur) cur.scrollIntoView({block: "nearest", behavior: reduced.matches ? "auto" : "smooth"});
+    paintCursor(); paintBoard(); paintWait();
+    if (G.picked) paintCard();
+  }
+
+  function paintAll() { paintRolePills(); paintBoard(); paintCard(); }
+
+  function addEvents(evs) {
+    for (const e of evs) {
+      readOldAction(e);
+      G.events.push(e);
+      const last = G.phases[G.phases.length - 1] || "";
+      G.phases.push(e.kind === "phase" ? e.text : last);
+      if (e.kind === "start") {
+        G.seats = e.seats; G.seatMap = Object.fromEntries(e.seats.map((s) => [s.seat, s]));
+        G.hasHuman = e.seats.some((s) => s.human);
+        G.board = buildBoard(e.seats);
+        title.querySelector("h2").textContent = `${e.game || "werewolf"} · ${e.lineup}`;
+      }
+      const n = nodeFor(e);
+      G.nodes.push(n);
+      if (n) feed.append(n);
+    }
+    buildTimeline();
+    if (G.picked) paintFollow();
+  }
+
+  function paintWait() {
+    const a = G.running && G.follow ? G.asking : [];
+    waitLine.classList.toggle("hidden", !a.length);
+    if (a.length) waitLine.textContent = a.length === 1
+      ? `${who(a[0].seat)} is ${a[0].doing} · ${G.seatMap[a[0].seat]?.provider || "you"} · ${secs(a[0])}`
+      : `${a.map((x) => x.seat).join(", ")} are ${a[0].doing} · ${secs(a[0])}`;
+  }
+
+  function paintTurn(p) {
+    const key = p ? p.asked + p.task : null;
+    if (key === G.turnKey) return;
+    G.turnKey = key;
+    turn.replaceChildren();
+    if (!p) return;
+    const [log, status] = p.view.split("\n\n# Current state\n");
+    let choice;
+    const choiceBtns = p.choices ? h("div", {class: "choices"}, p.choices.map((c) => {
+      const label = c === null ? (/vote/i.test(p.task) ? "Abstain" : "No one")
+        : typeof c === "number" ? `${c}号 ${G.seatMap[c]?.name || ""}`
+        : {run: "Run", stay: "Stay out", save: "Save them", no: "Don't save", speak: "Just speak",
+           explode: "Speak, then 自爆", up: "Up from my seat", down: "Down from my seat"}[c] || c;
+      const b = h("button", {type: "button", text: label});
+      b.addEventListener("click", () => { choice = c; [...b.parentNode.children].forEach((x) => x.classList.toggle("on", x === b)); });
+      return b;
+    })) : null;
+    const speech = p.fields.includes("speech") ? h("textarea", {placeholder: "What you say to the table", rows: 4}) : null;
+    const claim = p.fields.includes("claim") ? h("input", {placeholder: "Claim, if this speech claims a role: seer 5:wolf 2:good · witch saved 3 · hunter (blank = none)"}) : null;
+    const send = h("button", {class: "primary", type: "button", text: "Send"});
+    send.addEventListener("click", async () => {
+      if (p.choices && choice === undefined) return toast("Pick one first", true);
+      send.disabled = true;
+      try { await api("POST", `/api/games/${id}/answer`, {speech: speech?.value || "", choice: choice ?? null,
+                                                                claim: claim?.value.trim() || null}); turn.replaceChildren(); }
+      catch (e) { fail(e); send.disabled = false; }
+    });
+    turn.append(h("div", {class: "turn"},
+      h("div", {class: "task", text: p.task}),
+      h("details", {}, h("summary", {text: "What you know"}), h("pre", {text: (status || "").trim()}),
+        h("pre", {text: (log || "").trim()})),
+      speech, claim, choiceBtns, h("div", {class: "btns"}, send)));
+    turn.scrollIntoView({block: "nearest", behavior: "smooth"});
+    speech?.focus({preventScroll: true});
+  }
+
+  async function poll() {
+    try {
+      const r = await api("GET", `/api/games/${id}?since=${G.events.length}`);
+      if (G.filtered && !r.filtered) return route();   // the game ended: the whole log is open now, so read it afresh
+      G.filtered = r.filtered;
+      const follow = G.follow, first = G.idx < 0;
+      G.running = r.running;
+      G.asking = r.asking || [];
+      if (r.events.length) addEvents(r.events);
+      stopBtn.classList.toggle("hidden", !r.running);
+      delBtn.classList.toggle("hidden", r.running);
+      const canGod = !G.hasHuman || !r.running;
+      godBox.disabled = !canGod;
+      if (!canGod && G.god) { G.god = false; godBox.checked = false; }
+      if (r.events.length) {
+        if (first || follow) setIdx(G.events.length - 1, follow && !first);
+        else setIdx(G.idx, false);
+        paintRolePills();
+      } else if (G.follow) { paintBoard(); paintWait(); }
+      paintTurn(r.pending);
+      if (r.error) toast(r.error, true);
+      if (!r.running) clearInterval(timer);
+    } catch (e) { fail(e); clearInterval(timer); }
+  }
+  const timer = setInterval(poll, 1000);
+  onLeave(() => clearInterval(timer));
+  await poll();
+  if (startAt !== undefined && G.events.length) setIdx(Math.min(+startAt, G.events.length - 1), true);
+  // a finished game opens at its end; with a human seated, roles stay hidden until it ends
+  G.god = godBox.checked;
+  paintAll();
+}

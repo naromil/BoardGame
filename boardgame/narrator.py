@@ -10,6 +10,7 @@ import json
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 DIM, BOLD, RESET = "\033[2m", "\033[1m", "\033[0m"
@@ -24,6 +25,7 @@ class GameStopped(Exception):
 class Narrator:
     def __init__(self, log_path: Path | None, reveal: bool, thoughts: bool, color: bool | None = None, quiet=False):
         self.stop = threading.Event()
+        self.asking: dict[int, dict] = {}   # seat → what they are being asked right now (not logged)
         self.reveal = reveal
         self.thoughts = thoughts and reveal
         self.color = sys.stdout.isatty() if color is None else color
@@ -45,6 +47,15 @@ class Narrator:
         if text is None or self.quiet or (secret and not self.reveal):
             return
         print(self._c(kind, text), flush=True)
+
+    @contextmanager
+    def waiting(self, seat: int, doing: str, secret: bool = False):
+        """Marks a seat as thinking for as long as the block runs, for whoever is watching live."""
+        self.asking[seat] = {"seat": seat, "doing": doing, "since": time.time(), "secret": secret}
+        try:
+            yield
+        finally:
+            self.asking.pop(seat, None)
 
     def say(self, who: str, speech: str, thought: str = "", label: str = ""):
         if self.quiet:

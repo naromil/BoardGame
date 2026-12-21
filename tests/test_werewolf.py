@@ -159,7 +159,7 @@ class IntelligenceTest(unittest.TestCase):
                 checked = []
                 orig = game.ask
 
-                def spy(s, *a, _orig=orig, _g=game):
+                def spy(s, *a, _orig=orig, _g=game, **kw):
                     out = solver.run(_g, s, 5, random.Random(0))
                     if out:
                         checked.append(1)
@@ -170,7 +170,7 @@ class IntelligenceTest(unittest.TestCase):
                             if line.startswith("Certainly not wolves"):
                                 for tok in line.split(":")[1].split(","):
                                     self.assertNotEqual(_g.role[int(tok.strip().rstrip("号"))], "wolf")
-                    return _orig(s, *a)
+                    return _orig(s, *a, **kw)
                 game.ask = spy
                 game.run()
                 self.assertTrue(checked)
@@ -327,6 +327,56 @@ class ClaimTest(unittest.TestCase):
         self.assertTrue(any("called you 查杀" in i for i in issues))
         mate = next(s for s in game.players if game.role[s] == "wolf" and s != liar)
         self.assertTrue(any("teammate's fake claim" in i for i in ClaimTracker.contradictions(game, mate)))
+
+
+class WatchingTest(unittest.TestCase):
+    """What the board shows live: structured night actions, and who is being asked."""
+
+    def events(self, seed):
+        narr = Narrator(None, reveal=True, thoughts=False, quiet=True)
+        seen, waits = [], []
+        orig = narr.event
+        narr.event = lambda kind, data, text=None, secret=False: (seen.append((kind, data, secret)), orig(kind, data, text, secret))
+        players = table(9, seed)
+        for p in players:
+            real = p.decide
+            p.decide = lambda *a, _r=real, _s=p.seat: (waits.append((game.dark, dict(narr.asking[_s]))), _r(*a))[1]
+        game = get_game("werewolf").Game(players, {}, narr, seed=seed)
+        game.run()
+        return game, narr, seen, waits
+
+    def test_night_actions_are_structured_and_secret(self):
+        kinds = set()
+        for seed in range(6):
+            game, _, seen, _ = self.events(seed)
+            for _, data, secret in seen:
+                act = data.get("act")
+                if not act:
+                    continue
+                kinds.add(act["do"])
+                self.assertEqual(secret, act["do"] != "shoot")
+                role = {"kill": "wolf", "check": "seer", "save": "witch", "poison": "witch", "shoot": "hunter"}[act["do"]]
+                self.assertTrue(all(game.role[s] == role for s in act["by"]))
+                if act["do"] == "check":
+                    self.assertEqual(act["wolf"], game.role[act["target"]] == "wolf")
+        self.assertLessEqual({"kill", "check"}, kinds)
+
+    def test_asking_is_secret_whenever_it_would_give_a_role_away(self):
+        for seed in range(6):
+            _, narr, _, waits = self.events(seed)
+            self.assertEqual(narr.asking, {})   # nobody is left thinking
+            self.assertTrue(waits)
+            for dark, a in waits:
+                if dark or "shoot" in a["doing"]:
+                    self.assertTrue(a["secret"], a)
+
+    def test_a_seated_human_is_not_told_who_is_asked_in_secret(self):
+        from types import SimpleNamespace as NS
+        from boardgame.web.server import asking
+        now = {3: {"seat": 3, "secret": True}, 1: {"seat": 1, "secret": False}}
+        live = lambda human: NS(s=NS(done=False, narrator=NS(asking=now), players=[NS(is_human=human)]))
+        self.assertEqual([a["seat"] for a in asking(live(False))], [1, 3])
+        self.assertEqual([a["seat"] for a in asking(live(True))], [1])
 
 
 class ResultTest(unittest.TestCase):
