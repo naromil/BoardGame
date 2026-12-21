@@ -7,7 +7,7 @@ them can be swapped:
 |---|---|---|
 | Model providers | `config/providers.toml` | DeepSeek, OpenRouter (OpenAI-compatible), headless Claude (`claude -p`), mock |
 | Player profiles | `config/profiles/*.toml` | who a player is: persona, style, 1–5 scales |
-| Games | `boardgame/games/` | rules engines; the first is 狼人杀 |
+| Games | `boardgame/games/` | rules engines: 狼人杀 and UNO |
 | Lineups | `config/lineups/*.toml` | a saved table: game, options, who sits where, on which provider |
 
 Python 3.11+ standard library only; no install step.
@@ -24,11 +24,27 @@ who is thinking, night actions, votes with counts, deaths, the sheriff's badge),
 the feed with private thoughts, and a timeline with one block per night and day:
 click a block, a death or a vote to jump there, drag to scrub, ←/→ to step
 (`#/game/<id>/<step>` links to one moment). Click a seat to follow that player.
-With a human seat you answer your turns there, and roles and thoughts stay hidden
-until the game ends. **Lineups** (drag seats round the table), **Profiles** and
+With a human seat you answer your turns there, and what the others hide stays
+hidden until the game ends. **Lineups** (drag seats round the table), **Profiles** and
 **Providers** edit the config files (saving rewrites the TOML and drops its
 comments); keys are written to `.env`.
 The server stops after 5 idle minutes, but never while a game is running.
+
+### Several people at one table
+
+Give a lineup more than one human seat. The first is yours; when the game starts,
+its page lists a link for each of the others, to open on their own computer or
+phone on the same network. A guest sees their seat and nothing else: their own
+hand, role and night results, what is public, and their own turns. The page
+shows who has joined, and "Play for them" makes a random legal move for someone
+who left.
+
+The Table itself answers only this computer. The links lead to a second port
+(8768, `--guest-port`), opened when a game with several humans starts, which
+serves only the seats of running games, each behind the random code in its link.
+Anyone with the link can play that seat, and the connection is plain HTTP, so
+use it on a network you trust. If a guest can't connect, a firewall on this
+computer may be closing the port.
 
 ## Run (CLI)
 
@@ -39,6 +55,7 @@ The server stops after 5 idle minutes, but never while a game is running.
 ./bg play watch8 --provider claude-haiku   # everyone on headless Claude Haiku
 ./bg play with-me9                         # you take seat 5 at the terminal; roles stay hidden
 ./bg play mixed8 --lang en                 # DeepSeek vs Claude, speech in English
+./bg play uno-watch6                       # six AIs at UNO; uno-me5 seats you
 ```
 
 Keys go in `.env` (git-ignored; copy `.env.example`). Each game writes a full
@@ -70,7 +87,8 @@ prompt (`boardgame/intelligence.py`).
 - **Auto**: `intelligence = "auto"` (lineup or seat) plays at a level that
   follows you. After each finished game with you seated and an auto seat, the
   level moves half a point up when your side won and down when it lost (1–5,
-  from 3), so you win about half your games. Kept in `state/difficulty.json`;
+  from 3), so you win about half your games. Where everyone plays alone it moves
+  down less, so you win about as often as an even player would. Kept in `state/difficulty.json`;
   `./bg list` and the lineup page show it.
 - **Thinking** does not follow intelligence: every AI player uses medium
   effort, since the levels mean something different on each model. A seat can
@@ -96,6 +114,19 @@ prompt (`boardgame/intelligence.py`).
   once deaths are counted (one living player a night), seers who disagree, and
   what only this player knows (a 查杀 on you when you're good, a claim of your
   own role, a teammate's fake check).
+  UNO (`games/uno/tools.py`):
+
+  | Intelligence | Aids |
+  |---|---|
+  | 1 | none |
+  | 2 | how many cards of each colour are still unseen |
+  | 3 | every unseen card, and who could not play on which colour |
+  | 4 | + move rater from 40 tries, blurred; rough odds that a wild+4 is a bluff |
+  | 5 | + move rater from up to 800 tries; exact odds of a bluff |
+
+  The move rater deals the unseen cards at random in ways that fit what this
+  player has seen, plays every legal move to the end with simple players, and
+  reports how often each one wins.
 - **Flaws** limit a player in character, for when the model is too smart:
   "Believes the first confident Seer claim he hears."
 
@@ -121,11 +152,27 @@ prompt (`boardgame/intelligence.py`).
 - 屠边: wolves win when all villagers or all gods are dead.
 - Each player is prompted only with what they have seen (`Werewolf.know`).
 
+## UNO rules implemented
+
+- The classic 108 cards, 2–10 players. `target` (points) plays a match, e.g. 500;
+  0, the default, is one round.
+- Play a card or draw one; a drawn card that fits may be played at once. With no
+  card that fits, the draw happens by itself.
+- wild+4 may be a bluff: the next player accepts, or challenges (4 cards for a
+  caught bluffer, 6 for a wrong challenge). `challenge = false` allows only
+  honest ones.
+- Two cards left: call UNO with your play, or draw two.
+- Draw cards don't stack. An empty deck is refilled from the pile.
+- Every play can carry a line of table talk.
+
 ## Adding a game
 
 Add a package under `boardgame/games/` exposing `Game(players, options,
-narrator, seed).run()` and `DESCRIPTION`, and register it in
-`boardgame/games/__init__.py`. Ask players through `Player.decide(rules, view,
+narrator, seed).run()`, `DESCRIPTION`, `OPTIONS` and `AIDS`, and register it in
+`boardgame/games/__init__.py` (which lists what each is). To draw it, add
+`web/static/<game>.js` with its entry in `VIEWS` (see `game.js` and `uno.js`).
+Log anything private with `secret=True` and `to: [seats]`: a human sees only the
+secrets addressed to their seat. Ask players through `Player.decide(rules, view,
 task, fields, choices)`; humans and AIs answer the same way.
 
 ## Tests

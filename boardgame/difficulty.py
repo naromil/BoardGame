@@ -3,8 +3,11 @@
 One level per game (1.0-5.0, starting at 3), kept in state/difficulty.json
 (git-ignored). After each finished game that had a human seat and at least
 one "auto" seat, the level steps up half a point when the human's side won
-and down half a point when it lost: a staircase, so over many games the human
-wins about half the time. Seats use the level rounded half up.
+and down when it lost: a staircase. The step down is smaller the fewer games
+an even player would win (`share`: a half between two sides, a quarter among
+four who each play alone), so over many games the human wins about their fair
+share. Seats use the level rounded half up. With several humans it follows the
+first one, who runs the table.
 """
 
 from __future__ import annotations
@@ -34,13 +37,14 @@ def intelligence(game: str) -> int:
     return int(level(game) + 0.5)
 
 
-def record(game: str, human_won: bool) -> tuple[float, float]:
+def record(game: str, human_won: bool, share: float = 0.5) -> tuple[float, float]:
     """Move the level after a game; returns (before, after)."""
+    move = STEP if human_won else -STEP * share / (1 - share)
     with _lock:
         data = _read()
         g = data.setdefault(game, {"level": START, "games": 0, "human_wins": 0})
         before = float(g.get("level", START))
-        after = min(HIGH, max(LOW, before + (STEP if human_won else -STEP)))
+        after = min(HIGH, max(LOW, round(before + move, 3)))
         g.update(level=after, games=g.get("games", 0) + 1, human_wins=g.get("human_wins", 0) + (1 if human_won else 0))
         STATE.parent.mkdir(exist_ok=True)
         STATE.write_text(json.dumps(data, indent=2) + "\n")

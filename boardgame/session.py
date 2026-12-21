@@ -54,7 +54,7 @@ class Session:
             return
         from . import difficulty
         won = humans[0] in res["winners"]
-        before, after = difficulty.record(self.lineup.get("game", ""), won)
+        before, after = difficulty.record(self.lineup.get("game", ""), won, res.get("share", 0.5))
         self.narrator.event("info", {"difficulty": {"before": before, "after": after, "human_won": won}},
                             f"Auto intelligence: {before:g} → {after:g} ({'you won' if won else 'you lost'}).")
 

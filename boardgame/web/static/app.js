@@ -27,7 +27,7 @@ async function api(method, path, body) {
   const r = await fetch(path, {method, headers: body ? {"Content-Type": "application/json"} : {},
                                body: body ? JSON.stringify(body) : undefined});
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || r.statusText);
+  if (!r.ok) throw Object.assign(new Error(data.error || r.statusText), {status: r.status});
   return data;
 }
 
@@ -82,11 +82,19 @@ let META = null;
 async function meta() { return META || (META = await api("GET", "/api/meta")); }
 
 // ── router ─────────────────────────────────────────────────────────
+const GUEST = location.pathname.match(/^\/join\/([\w-]+)/)?.[1];
 let cleanup = [];
 function onLeave(fn) { cleanup.push(fn); }
 
 async function route() {
   cleanup.forEach((f) => f()); cleanup = [];
+  if (GUEST) {   // a player who came by a link: their seat, and nothing else of The Table
+    document.body.classList.add("guest");
+    $main.replaceChildren();
+    try { await pageGame(GUEST, undefined, "/api/seat/" + GUEST); }
+    catch (e) { $main.replaceChildren(h("div", {class: "empty", text: e.message})); }
+    return;
+  }
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   const page = parts[0] || "games";
   document.querySelectorAll("nav a").forEach((a) =>
@@ -105,6 +113,7 @@ window.addEventListener("hashchange", route);
 
 // ── games ──────────────────────────────────────────────────────────
 const WIN = {good: "Good wins", wolves: "Wolves win", draw: "Draw", stopped: "Stopped", error: "Error"};
+const winText = (w) => WIN[w] || (w ? `${w} wins` : "unfinished");   // in some games the winner is a player
 
 async function pageGames() {
   const [lineups, prov, games] = await Promise.all([api("GET", "/api/lineups"), api("GET", "/api/providers"),
@@ -132,7 +141,7 @@ async function pageGames() {
     list.replaceChildren(...(games.length ? games.map((g) => h("a", {href: "#/game/" + g.id},
       h("span", {class: "t"}, g.lineup || g.id, h("span", {class: "dim", text: "  ·  " + fmtTime(g.started)})),
       g.running ? h("span", {class: "pill live", text: g.phase || "live"})
-                : h("span", {class: "pill " + (g.winner || ""), text: WIN[g.winner] || "unfinished"}),
+                : h("span", {class: "pill " + (g.winner || ""), text: winText(g.winner)}),
       h("span", {class: "s", text: g.seats.map((s) => `${s.seat} ${s.name}`).join(" · ")
                  + (g.seed ? `  ·  seed ${g.seed}` : "")}))) : [h("div", {class: "empty", text: "No games yet."})]));
   };
@@ -147,13 +156,11 @@ async function pageGames() {
       h("div", {class: "row"}, field("Speech", langSel), field("Seed", seed)),
       h("div", {class: "btns"}, start)),
       h("p", {class: "aidnote", style: "margin-top:12px"},
-        "A lineup with a human seat hides roles and thoughts from you until the game ends.")),
+        "A lineup with a human seat hides the others' secrets from you until the game ends. With several human seats, the first is yours and the game page has a link for each of the others.")),
     h("section", {}, head("Games"), list)));
 }
 
 // ── profiles ───────────────────────────────────────────────────────
-const AIDS = {1: "no aids", 2: "vote ledger, latest round", 3: "full vote ledger + claim tracker",
-              4: "ledger + claim contradictions + world solver, blurred", 5: "ledger + claim contradictions + exact world solver"};
 let profileDraft = null;
 
 async function pageProfiles(id) {
@@ -243,39 +250,57 @@ async function pageLineups(name) {
   const nameIn = h("input", {value: isNew ? "" : name, disabled: !isNew, placeholder: "lowercase, e.g. friday12"});
   const descIn = h("input", {value: v.description || ""}); descIn.addEventListener("input", () => v.description = descIn.value);
   const gameSel = select(Object.keys(M.games).map((g) => [g, g]), v.game);
-  gameSel.addEventListener("change", () => { v.game = gameSel.value; paintComp(); });
+  gameSel.addEventListener("change", () => { v.game = gameSel.value; v.options = {}; paintGame(); paintComp(); });
   const langSel = select([["zh", "中文"], ["en", "English"]], v.language || "zh");
   langSel.addEventListener("change", () => v.language = langSel.value);
   const defSel = select([["", "none"], ...provOpts], v.default_provider || "");
   defSel.addEventListener("change", () => v.default_provider = defSel.value || null);
   const presetSel = h("select");
   presetSel.addEventListener("change", () => { v.options.preset = presetSel.value || null; paintComp(); });
-  const sheriff = h("input", {type: "checkbox", checked: v.options.sheriff !== false});
-  sheriff.addEventListener("change", () => v.options.sheriff = sheriff.checked);
-  const selfDestruct = h("input", {type: "checkbox", checked: v.options.self_destruct !== false});
-  selfDestruct.addEventListener("change", () => v.options.self_destruct = selfDestruct.checked ? null : false);
-  const auto = M.difficulty[v.game];
-  const autoText = auto ? `auto (now ${auto.intelligence})` : "auto (starts at 3)";
+  const auto = () => M.difficulty[v.game];
+  const autoText = "auto (follows your results)";
   const intOpts = (none) => [["", none], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5"], ["auto", autoText]];
   const parseInt_ = (x) => x === "" ? null : x === "auto" ? "auto" : +x;
   const intSel = select(intOpts("3"), v.intelligence ?? "");
   const intNote = h("span", {class: "hint"});
   const paintIntNote = () => {
-    const lv = v.intelligence === "auto" ? (auto?.intelligence ?? 3) : (v.intelligence || 3);
+    const a = auto(), lv = v.intelligence === "auto" ? (a?.intelligence ?? 3) : (v.intelligence || 3);
     intNote.textContent = (v.intelligence === "auto"
-      ? (auto ? `follows your results: level ${auto.level}, you won ${auto.human_wins} of ${auto.games}. ` : "follows your results, from 3. ")
-      : "") + `At ${lv}: ${AIDS[lv]}.`;
+      ? (a ? `Now level ${+a.level.toFixed(2)}; you won ${a.human_wins} of ${a.games}. ` : "Starts at 3. ")
+      : "") + `At ${lv}: ${M.games[v.game].aids[lv]}.`;
   };
   intSel.addEventListener("change", () => { v.intelligence = parseInt_(intSel.value); paintIntNote(); placeSeats(); });
-  paintIntNote();
-  const maxDays = h("input", {value: v.options.max_days ?? "", placeholder: "20", inputmode: "numeric"});
-  maxDays.addEventListener("input", () => v.options.max_days = maxDays.value ? +maxDays.value : null);
+  const optRow = h("div", {class: "row"});
+  /** The controls of this game's own options (OPTIONS in its package). A value left at its default isn't written. */
+  function paintGame() {
+    const g = M.games[v.game];
+    optRow.replaceChildren(...(Object.keys(g.presets).length ? [field("Preset", presetSel)] : []), ...g.options.map((o) => {
+      const now = v.options[o.key] ?? o.default, set = (x) => { v.options[o.key] = x === o.default ? null : x; };
+      if (o.type === "bool") {
+        const box = h("input", {type: "checkbox", checked: now});
+        box.addEventListener("change", () => set(box.checked));
+        return h("label", {class: "f"}, o.label, h("span", {}, box));
+      }
+      const num = h("input", {value: v.options[o.key] ?? "", placeholder: String(o.default), inputmode: "numeric"});
+      num.addEventListener("input", () => set(num.value.trim() === "" ? o.default : +num.value));
+      return field(o.label, num, o.hint);
+    }));
+    paintIntNote();
+  }
   const comp = h("div", {class: "comp"});
 
   function paintComp() {
     const presets = M.games[v.game]?.presets || {};
     presetSel.replaceChildren(...[["", "fits the seat count"], ...Object.entries(presets).map(([k, r]) => [k, `${k} · ${r.length} players`])]
       .map(([k, t]) => h("option", {value: k, selected: (v.options.preset || "") === k}, t)));
+    if (!Object.keys(presets).length) {   // a game without roles: only the number of seats matters
+      const [lo, hi] = M.games[v.game].seats, k = v.seats.length, ok = k >= lo && k <= hi;
+      comp.className = "comp" + (ok ? "" : " bad");
+      comp.textContent = `${k} seats` + (ok ? "" : `: ${v.game} is for ${lo} to ${hi} players`);
+      paintCamps(k);
+      campKey[0].replaceChildren(...[VIEWS[v.game]?.emblem?.()].filter(Boolean));
+      return;
+    }
     const roles = presets[v.options.preset] || Object.values(presets).find((r) => r.length === v.seats.length);
     const n = v.seats.length;
     if (!roles || roles.length !== n) { comp.className = "comp bad"; comp.textContent = `${n} seats: no preset fits; add or remove seats.`; paintCamps(n); return; }
@@ -357,11 +382,13 @@ async function pageLineups(name) {
   function paintSeatCard() {
     const s = picked;
     if (!s) return seatCard.replaceChildren(h("p", {class: "dim", text: "Add a seat to begin."}));
-    const who = select([["__human", "You (human)"], ...profiles.map((p) => [p.id, `${p.name} · ${p.title || p.id}`])],
+    const who = select([["__human", "A human"], ...profiles.map((p) => [p.id, `${p.name} · ${p.title || p.id}`])],
                        s.human ? "__human" : s.profile);
     who.addEventListener("change", () => {
-      if (who.value === "__human") { for (const k of Object.keys(s)) delete s[k]; s.human = true; s.name = "You"; }
-      else { if (s.human) { delete s.human; delete s.intelligence; if (s.name === "You") delete s.name; } s.profile = who.value; }
+      if (who.value === "__human") { for (const k of Object.keys(s)) delete s[k]; s.human = true;
+        const taken = new Set(v.seats.map((x) => x.name));
+        s.name = ["You", "Guest", ...Array.from({length: 11}, (_, i) => `Guest ${i + 2}`)].find((n) => !taken.has(n)); }
+      else { if (s.human) { delete s.human; delete s.intelligence; if (/^(You|Guest( \d+)?)$/.test(s.name)) delete s.name; } s.profile = who.value; }
       paintSeats();
     });
     const nm = h("input", {value: s.name || "", placeholder: s.human ? "You" : profName[s.profile] || ""});
@@ -377,11 +404,11 @@ async function pageLineups(name) {
           const i = v.seats.indexOf(s); v.seats.splice(i, 1); picked = v.seats[Math.min(i, v.seats.length - 1)] || null; paintSeats(); })),
       field("Player", who), field("Name", nm),
       h("div", {class: "row"}, field("Provider", pv), field("Intelligence", it)),
-      !s.human && about?.persona ? h("p", {class: "aidnote", text: about.persona}) : null);
+      !s.human && about?.persona ? h("p", {class: "aidnote", text: about.persona}) : "");
   }
 
   function paintSeats() { placeSeats(); paintSeatCard(); paintComp(); }
-  paintSeats();
+  paintGame(); paintSeats();
 
   const doSave = async () => {
     const n = isNew ? nameIn.value.trim() : name;
@@ -410,9 +437,7 @@ async function pageLineups(name) {
     h("div", {class: "row"}, field("Name (file name)", nameIn), field("Game", gameSel)),
     field("Description", descIn),
     h("div", {class: "row"}, field("Speech", langSel), field("Default provider", defSel, "for seats and profiles that set none")),
-    h("div", {class: "row"}, field("Preset", presetSel), field("Max days", maxDays),
-      h("label", {class: "f"}, "Sheriff election", h("span", {}, sheriff)),
-      h("label", {class: "f"}, "自爆 allowed", h("span", {}, selfDestruct))),
+    optRow,
     field("Intelligence", intSel, null), intNote,
     h("div", {class: "btns"}, save, play, del)));
 }

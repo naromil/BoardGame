@@ -130,15 +130,12 @@ class Werewolf:
     def ask_many(self, seats, make, doing: str = "deciding") -> dict[int, Decision]:
         """Ask several players at once (votes). `make(seat)` returns (task, fields, choices)."""
         seats = sorted(seats)
-        humans = [s for s in seats if self.players[s].is_human]
-        ais = [s for s in seats if not self.players[s].is_human]
-        out = {s: self.ask(s, *make(s), doing=doing) for s in humans}
-        if self.parallel and len(ais) > 1:
-            with ThreadPoolExecutor(max_workers=len(ais)) as ex:
-                futs = {s: ex.submit(self.ask, s, *make(s), doing=doing) for s in ais}
+        together = [s for s in seats if self.parallel and self.players[s].concurrent]
+        out = {s: self.ask(s, *make(s), doing=doing) for s in seats if s not in together}
+        if together:
+            with ThreadPoolExecutor(max_workers=len(together)) as ex:
+                futs = {s: ex.submit(self.ask, s, *make(s), doing=doing) for s in together}
                 out.update({s: f.result() for s, f in futs.items()})
-        else:
-            out.update({s: self.ask(s, *make(s), doing=doing) for s in ais})
         return out
 
     def speak(self, s: int, task: str, label: str = "", explode: bool = False, campaign: bool = False) -> Decision:
@@ -202,6 +199,8 @@ class Werewolf:
         wolves = [s for s in self.players if self.role[s] == WOLF]
         for s in self.players:
             self.know[s].append(f"[Setup] You are {self.L(s)}; your role is {ROLE_NAMES[self.role[s]]}.")
+            self.narr.event("role", {"to": [s], "seat": s, "role": self.role[s],
+                                     "mates": [w for w in wolves if w != s] if s in wolves else []}, secret=True)
         for w in wolves:
             self.know[w].append("[Setup] The werewolves are: " + ", ".join(self.L(x) for x in wolves) + ".")
         try:

@@ -1,0 +1,23 @@
+description = "UNO: you against four AI players, one round"
+game = "uno"
+language = "zh"
+default_provider = "claude-haiku"
+intelligence = "auto"
+
+[options]
+
+[[seats]]
+human = true
+name = "You"
+
+[[seats]]
+profile = "dov"
+
+[[seats]]
+profile = "cleo"
+
+[[seats]]
+profile = "faye"
+
+[[seats]]
+profile = "eli"

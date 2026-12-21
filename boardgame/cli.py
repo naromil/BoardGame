@@ -41,6 +41,8 @@ def cmd_list(_args) -> int:
 def cmd_play(args) -> int:
     from . import session
 
+    if sum(bool(x.get("human")) for x in config.load_lineup(args.lineup).get("seats", [])) > 1:
+        print("Several human seats would share this terminal and see each other's secrets; ./gui gives each their own page.")
     s = session.create(args.lineup, provider=args.provider, seed=args.seed, lang=args.lang,
                        thoughts=args.thoughts, quiet=args.quiet)
     result = s.run()
@@ -52,7 +54,7 @@ def cmd_play(args) -> int:
 def cmd_gui(args) -> int:
     from .web.server import serve
 
-    return serve(port=args.port, open_browser=not args.no_open, idle_timeout=args.idle_timeout)
+    return serve(port=args.port, guest_port=args.guest_port, open_browser=not args.no_open, idle_timeout=args.idle_timeout)
 
 
 def main(argv=None) -> int:
@@ -70,6 +72,8 @@ def main(argv=None) -> int:
     p.set_defaults(fn=cmd_play)
     g = sub.add_parser("gui", help="open the table in your browser (local server)")
     g.add_argument("--port", type=int, default=8767)
+    g.add_argument("--guest-port", type=int, help="where other players join from the network (default: port + 1);"
+                   " opened only by a game with more than one human seat")
     g.add_argument("--no-open", action="store_true", help="don't open a browser")
     g.add_argument("--idle-timeout", type=float, default=300,
                    help="stop after this many seconds with no requests and no game running (0 = never)")

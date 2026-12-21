@@ -1,0 +1,24 @@
+description = "UNO: six AI players, one round"
+game = "uno"
+language = "zh"
+default_provider = "claude-haiku"
+
+[options]
+
+[[seats]]
+profile = "dov"
+
+[[seats]]
+profile = "ada"
+
+[[seats]]
+profile = "bram"
+
+[[seats]]
+profile = "hana"
+
+[[seats]]
+profile = "gus"
+
+[[seats]]
+profile = "faye"

@@ -174,10 +174,14 @@ class Mock(Provider):
         for f in req.fields:
             if f == "choice" and req.choices == ["speak", "explode"]:
                 ans[f] = "explode" if self.rng.random() < 0.05 else "speak"   # a rare 自爆, so dry runs last
+            elif f == "choice" and req.choices and req.choices[-1] in ("draw", "keep") and self.rng.random() < 0.9:
+                ans[f] = self.rng.choice(req.choices[:-1])   # play a card when it can, or a dry run of UNO drags on
             elif f == "choice":
                 ans[f] = self.rng.choice(req.choices) if req.choices else None
             elif f == "claim":
                 ans[f] = None
+            elif f == "uno":
+                ans[f] = self.rng.random() < 0.9
             elif f == "thought":
                 ans[f] = "(mock thought)"
             else:

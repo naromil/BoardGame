@@ -35,13 +35,14 @@ class Player:
     is_human: bool = False
     intelligence: int | None = None   # unlocks a game's helper tools; None = no aids
     auto: bool = False                # intelligence followed the human's results (difficulty.py)
+    concurrent: bool = True           # may be asked while others are asked; a terminal takes one at a time
 
     def decide(self, rules: str, view: str, task: str, fields: list[str], choices: list | None) -> Decision:
         raise NotImplementedError
 
 
 LANGUAGES = {
-    "zh": "Write all speech in Simplified Chinese (简体中文), natural and spoken, as players at a real 狼人杀 table talk.",
+    "zh": "Write all speech in Simplified Chinese (简体中文), natural and spoken, as players of this game talk at a real table.",
     "en": "Write all speech in English.",
 }
 
@@ -148,12 +149,13 @@ class AIPlayer(Player):
 
 @dataclass
 class HumanPlayer(Player):
-    """A person at this terminal. Only one for now (multi-human needs a network seat)."""
+    """A person at this terminal. Several people play through The Table instead (web/server.py)."""
 
     seat: int
     name: str = "You"
     is_human: bool = True
     intelligence: int | None = None   # set in the lineup to give yourself the game's aids
+    concurrent: bool = False
     shown: int = 0   # how many lines of the log were already printed
 
     def decide(self, rules, view, task, fields, choices) -> Decision:
@@ -170,6 +172,8 @@ class HumanPlayer(Player):
             d.speech = input("  say> ").strip()
         if "claim" in fields:
             d.data["claim"] = input("  claim (blank = none; e.g. seer 5:wolf 2:good · witch saved 3)> ").strip() or None
+        if "uno" in fields:
+            d.data["uno"] = input("  call UNO? (y/n)> ").strip().lower().startswith("y")
         if choices is not None:
             shown = ["none" if c is None else str(c) for c in choices]
             while True:
