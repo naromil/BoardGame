@@ -213,6 +213,8 @@ main:has(.gamegrid) { max-width: 1640px; padding-top: 16px; }
 .seat .spot { opacity: 0; transition: opacity .5s var(--ease); pointer-events: none; }
 .seat.picked .spot, .seat.speaking .spot { opacity: 1; }
 .board.picking .seat:not(.picked) { opacity: .42; }
+.seat.target .ring { animation: none; opacity: .95; stroke-width: 2.5; stroke-dasharray: 6 5; } .seat.target:hover .ring { opacity: 1; stroke-dasharray: none; }
+.seat.chosen .ring { opacity: 1; stroke-width: 4; stroke-dasharray: none; } .seat.chosen .spot { opacity: 1; }
 .seat .slash { fill: none; stroke: var(--wine); stroke-width: 5; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1.1;
   transition: stroke-dashoffset .5s .25s var(--ease); opacity: 0; }
 .seat.dead .slash { stroke-dashoffset: 0; opacity: 1; }
@@ -317,6 +319,8 @@ main:has(.gamegrid) { max-width: 1640px; padding-top: 16px; }
 .waitline { border: 1px solid var(--line-2); border-top: 0; border-left: 4px solid var(--accent); background: var(--ground-2); color: var(--accent);
   padding: 9px 14px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
 
+.latest { position: sticky; bottom: 16px; z-index: 3; display: block; margin: 14px auto 0; box-shadow: 0 8px 22px rgba(0, 0, 0, .6); }
+
 /* the lineup editor: the same table */
 .seating { display: grid; grid-template-columns: minmax(360px, 620px) minmax(240px, 1fr); gap: 18px; align-items: start; }
 @media (max-width: 1100px) { .seating { grid-template-columns: 1fr; } }
@@ -394,7 +398,7 @@ main:has(.gamegrid) { max-width: 1640px; padding-top: 16px; }
 .comp.bad { color: var(--wine-hi); }
 .aidnote { font-size: 12.5px; color: var(--ink-3); margin: -2px 0 14px; }
 .feed .speech .claim { margin-top: 4px; display: inline-block; font-size: 12px; letter-spacing: .02em; color: var(--accent);
-  border: 1px solid var(--line-2); border-radius: 999px; padding: 1px 9px; background: var(--accent-soft); }
+  border: 1px solid var(--line-2); padding: 1px 9px; background: var(--accent-soft); }
 .panel > span.hint { display: block; font-size: 12px; color: var(--ink-3); margin: -4px 0 12px; }
 .turn input { width: 100%; margin-top: 8px; }
 

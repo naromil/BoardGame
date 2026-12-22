@@ -4,7 +4,8 @@
 const ROLE = {wolf: "Werewolf", villager: "Villager", seer: "Seer", witch: "Witch", hunter: "Hunter", guard: "Guard"};
 /** How each game is drawn. A game's own file adds its entry; 狼人杀 is what this file draws by itself. All optional:
     build(B, G) · step(st, e, G) · paint(B, st, G, live) · caption(st, live, G) · node(e, G) · rows(G, seat) ·
-    tick(e) → [class, title] · hand(G, st, pending, answer), the player's own place under the table · paced */
+    tick(e) → [class, title] · hand(G, st, pending, answer), the player's own place under the table · key(G, key), true if it
+    used the key · paced */
 const VIEWS = {};
 const GODS = new Set(["seer", "witch", "hunter", "guard"]);
 const roleClass = (r) => r === "wolf" ? "wolf" : GODS.has(r) ? "god" : "villager";
@@ -41,7 +42,8 @@ function tallyOf(ballots, sheriff) {
 /** `base` is where the game is read from: the host's `/api/games/<id>`, or a guest's own seat. */
 async function pageGame(id, startAt, base = `/api/games/${id}`) {
   const G = {events: [], nodes: [], phases: [], idx: -1, follow: true, running: true, playing: null, asking: [],
-             god: true, me: null, filtered: false, view: {}, seats: [], seatMap: {}, board: null, turnKey: null, picked: null};
+             god: true, me: null, filtered: false, view: {}, seats: [], seatMap: {}, board: null, turnKey: null, picked: null,
+             targets: null, chosen: undefined, send: null, base};
   const feed = h("div", {class: "feed"});
   const waitLine = h("div", {class: "waitline hidden"});
   const card = h("div", {class: "cardspot"});
@@ -49,8 +51,9 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
   const track = h("div", {class: "track", tabindex: 0, role: "slider", "aria-label": "Timeline"});
   const cursor = h("div", {class: "cursor"});
   const pos = h("span", {class: "pos"});
-  const playBtn = iconButton("play", "Play", () => G.playing ? stopPlay() : startPlay(), "");
+  const playBtn = iconButton("play", "Play (Space)", () => G.playing ? stopPlay() : startPlay(), "");
   const turn = h("div"), hand = h("div", {class: "hand"}), guests = h("div");
+  const latest = h("button", {class: "latest hidden", type: "button", on: {click: () => toLatest()}});
   const godBox = h("input", {type: "checkbox", checked: true});
   const thBox = h("input", {type: "checkbox", checked: true});
   const stopBtn = twoClick("Stop game", "Click again to stop", async () => {
@@ -66,18 +69,34 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     h("section", {class: "tableside"}, boardWrap, hand,
       h("div", {class: "scrub"}, playBtn, track, pos),
       h("div", {class: "toggles"},
-        h("label", {}, godBox, "God view"), h("label", {}, thBox, "Thoughts"),
+        h("label", {title: "Roles, night actions and thoughts (G)"}, godBox, "God view"), h("label", {title: "Show private thoughts (T)"}, thBox, "Thoughts"),
         h("span", {class: "spacer"}), h("span", {class: "hostonly"}, stopBtn, delBtn))),
-    h("section", {}, guests, card, feed, waitLine, turn)));
+    h("section", {}, guests, card, feed, waitLine, turn, latest)));
   $main.append(root);
 
   godBox.addEventListener("change", () => { G.god = godBox.checked; paintAll(); });
   thBox.addEventListener("change", () => { root.classList.toggle("nothoughts", !thBox.checked); });
+  const press = (box) => { if (!box.disabled) box.click(); };
+  const typing = () => document.activeElement.matches("textarea, select, input:not([type=checkbox])");
+  const KEYS = {
+    ArrowRight: () => { stopPlay(); setIdx(nextShown(G.idx, 1), true); },
+    ArrowLeft: () => { stopPlay(); setIdx(nextShown(G.idx, -1), true); },
+    Home: () => { stopPlay(); setIdx(nextShown(-1, 1), true); },
+    End: () => toLatest(),
+    " ": () => playBtn.click(),
+    g: () => press(godBox), t: () => press(thBox),
+    Enter: () => G.send?.click(),
+    Escape: () => G.picked && pick(null),
+  };
   const keys = (e) => {
-    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
-    if (e.key === "ArrowRight") { stopPlay(); setIdx(nextShown(G.idx, 1), true); }
-    if (e.key === "ArrowLeft") { stopPlay(); setIdx(nextShown(G.idx, -1), true); }
-    if (e.key === "Escape" && G.picked) pick(null);
+    if (e.ctrlKey || e.metaKey || e.altKey || typing()) return;
+    if ((e.key === " " || e.key === "Enter") && document.activeElement.matches("button, a, summary, input, [role=button]")) return;
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (G.view.key?.(G, key)) return e.preventDefault();
+    const seat = /^\d$/.test(key) ? +key || 10 : null;   // a digit is a click on that seat
+    if (!KEYS[key] && !G.seatMap[seat]) return;
+    e.preventDefault();
+    if (seat) touchSeat(seat); else KEYS[key]();
   };
   document.addEventListener("keydown", keys);
   onLeave(() => document.removeEventListener("keydown", keys));
@@ -92,14 +111,45 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
   }
   function startPlay() {
     if (G.idx >= G.events.length - 1) setIdx(0, true);
-    setPlayIcon("pause", "Pause");
+    setPlayIcon("pause", "Pause (Space)");
     G.playing = setInterval(() => {
       if (G.idx >= G.events.length - 1) return stopPlay();
       setIdx(nextShown(G.idx, 1), true);
     }, 900);
   }
-  function stopPlay() { clearInterval(G.playing); G.playing = null; setPlayIcon("play", "Play"); }
+  function stopPlay() { clearInterval(G.playing); G.playing = null; setPlayIcon("play", "Play (Space)"); }
   onLeave(stopPlay);
+
+  // ── the reader's place: whoever scrolled up to read stays there while the game goes on ──
+  let away = false, lastY = scrollY;
+  const lastShown = () => { for (let k = Math.min(G.idx, G.nodes.length - 1); k >= 0; k--) if (G.nodes[k]) return G.nodes[k]; };
+  const inView = (el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.top < innerHeight - 40 && r.bottom > 0; };
+  const atEnd = () => { const n = lastShown(); return !n || n.getBoundingClientRect().bottom < innerHeight + 120; };
+  function onScroll() {
+    if (scrollY < lastY - 2) away = !atEnd(); else if (away && atEnd()) away = false;
+    lastY = scrollY;
+    paintLatest();
+  }
+  window.addEventListener("scroll", onScroll, {passive: true});
+  onLeave(() => window.removeEventListener("scroll", onScroll));
+  /** The way back to the newest moment, shown only to someone who is elsewhere in a running game. */
+  function paintLatest() {
+    const asked = !!G.pending, behind = G.running && (!G.follow || (away && !narrow.matches));
+    latest.classList.toggle("hidden", !(behind || (asked && !G.view.hand && turn.firstChild && !inView(turn.firstChild))));
+    latest.classList.toggle("primary", asked);
+    latest.textContent = asked ? "Your turn" : "Latest";
+    latest.title = "To the latest moment (End)";
+  }
+  function toLatest() {
+    stopPlay(); away = false;
+    setIdx(G.events.length - 1, true);
+    if (G.pending) (turn.firstChild || hand).scrollIntoView({block: "nearest", behavior: reduced.matches ? "auto" : "smooth"});
+    paintLatest();
+  }
+  function paintTitle() {
+    document.title = (G.pending ? "Your turn · " : G.running && G.phases.length ? G.phases[G.phases.length - 1] + " · " : "") + "The Table";
+  }
+  onLeave(() => (document.title = "The Table"));
 
   /** A player's page holds only what they may see, so all of it is shown; the god view is for everyone else. */
   const sees = () => G.god || G.filtered;
@@ -138,8 +188,8 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     const tail = svg("path", {class: "tail"});
     const badge = svg("g", {class: "badge"}, svg("path", {d: "M0 -14L12 -9V2C12 9 6 13 0 16C-6 13 -12 9 -12 2V-9Z"}),
                       svg("text", {y: 1}, "警"));
-    const lines = svg("g", {}), marks = svg("g", {}), counts = svg("g", {}), waits = svg("g", {});
-    T.under.append(lines, tail);
+    const lines = svg("g", {}), aim = svg("g", {}), marks = svg("g", {}), counts = svg("g", {}), waits = svg("g", {});
+    T.under.append(lines, aim, tail);
     T.over.append(marks, counts, waits, badge);
     const moon = svg("path", {class: "moon", d: "M66 38A24 24 0 1 0 82 74A19 19 0 0 1 66 38Z"});
     const sun = svg("g", {class: "sun"}, svg("circle", {cx: 60, cy: 60, r: 13}),
@@ -153,14 +203,14 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
       const t = drawToken(st), i = mine < 0 ? k : k - mine + n / 2;   // who plays from this page sits at the bottom
       t.number(st.seat);
       t.moveTo(onRay(i, n, TB.seat));
-      t.g.addEventListener("click", () => pick(G.picked === st.seat ? null : st.seat));
-      t.g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(G.picked === st.seat ? null : st.seat); } });
+      t.g.addEventListener("click", () => touchSeat(st.seat));
+      t.g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); touchSeat(st.seat); } });
       tokens[st.seat] = t; at[st.seat] = i;
       T.tokens.append(t.g);
     });
     const bubble = h("div", {class: "bubble"});
     boardWrap.replaceChildren(T.svg, bubble);
-    const B = {...T, n, at, tokens, tail, badge, lines, marks, counts, waits, moon, sun, phase, sub1, sub2, bubble,
+    const B = {...T, n, at, tokens, tail, badge, lines, aim, marks, counts, waits, moon, sun, phase, sub1, sub2, bubble,
             key: {}};
     G.view.build?.(B, G);
     return B;
@@ -196,11 +246,13 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
 
     const winners = st.end && st.roles && god && ["good", "wolves"].includes(st.end.winner) ? st.end.winner : null;
     const roleOf = (seat) => (st.roles && god ? st.roles[seat] : st.known[seat]) || null;
+    const aims = G.follow ? G.targets : null;   // the seats your question is about, while the table shows now
     for (const [seat, t] of Object.entries(B.tokens)) {
       const r = roleOf(seat), s = +seat;
+      t.tip(`${aims?.has(s) ? "Choose" : G.picked === s ? "Stop following" : "Follow"} ${who(s)}` + (s <= 10 ? ` (${s % 10})` : ""));
       t.g.setAttribute("class", ["seat", r ? roleClass(r) : "", st.dead.has(s) ? "dead" : "",
         st.say?.seat === s ? "speaking" : "", live.some((a) => a.seat === s) ? "thinking" : "",
-        G.picked === s ? "picked" : "", (winners && (r === "wolf") === (winners === "wolves")) || st.end?.winners?.includes(s) ? "won" : "",
+        G.picked === s ? "picked" : "", aims?.has(s) ? "target" : "", aims && G.chosen === s ? "chosen" : "", (winners && (r === "wolf") === (winners === "wolves")) || st.end?.winners?.includes(s) ? "won" : "",
         G.seatMap[seat].human ? "human" : ""].join(" "));
       t.role_(r);
       t.label(G.seatMap[seat].name, r ? ROLE[r] : G.filtered && s === G.me ? "you" : G.seatMap[seat].human ? "human" : "");
@@ -215,6 +267,12 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     once("lines", st.vote ? "v" + st.vote.k : st.act && sees() ? "a" + st.act.k : "", () => {
       B.lines.replaceChildren(); B.counts.replaceChildren();
       if (st.vote) paintVote(st.vote); else if (st.act && sees()) paintActLine(st.act);
+    });
+    once("aim", aims?.has(G.chosen) ? "" + G.chosen : "", () => {   // your line, before you send it
+      if (!aims?.has(G.chosen)) return B.aim.replaceChildren();
+      const end = front(G.chosen, 172);
+      B.aim.replaceChildren(...(G.chosen === G.me ? [] : [svg("path", {class: "vote top", pathLength: 1, d: curve(front(G.me, 214), end)})]),
+                            arrowHead(end, G.chosen, "tip top"));
     });
     once("waits", live.map((a) => a.seat).join() + "|" + (st.say?.seat ?? ""), () => B.waits.replaceChildren(...live.map((a) => {
       const [x, y] = front(a.seat, G.view.hand ? 152 : 194, st.say?.seat === a.seat ? 48 : 0);   // clear of their own bubble's tail
@@ -334,6 +392,11 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
   }
 
   // ── following one player ─────────────────────────────────────────
+  /** A click on a seat answers the question on the table if that seat is one of its choices; else it follows the player. */
+  function touchSeat(seat) {
+    if (G.follow && G.targets?.has(seat)) G.choose(seat);
+    else pick(G.picked === seat ? null : seat);
+  }
   function pick(seat) { G.picked = seat; paintBoard(); paintCard(); paintFollow(); }
 
   function touches(e, seat) {
@@ -503,9 +566,10 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     });
     if (cur && !G.follow) cur.classList.add("cur");
     // on a narrow screen the feed lies below the table: following it would carry the table (and a hand) out of view
-    if (scroll && cur && !(auto && narrow.matches)) cur.scrollIntoView({block: "nearest", behavior: reduced.matches ? "auto" : "smooth"});
+    if (scroll && cur && !(auto && (narrow.matches || away))) cur.scrollIntoView({block: "nearest", behavior: reduced.matches ? "auto" : "smooth"});
     paintCursor(); paintBoard(); paintWait();
     if (G.picked) paintCard();
+    paintLatest();
   }
 
   /** Walks through moves that arrived together, so each is seen being made. */
@@ -555,7 +619,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     if (!G.pending) return false;
     try {
       await api("POST", `${base}/answer`, {...ans, asked: G.pending.asked});
-      G.pending = null; setTimeout(poll, 150);
+      G.pending = null; paintTitle(); setTimeout(poll, 150);
       return true;
     } catch (e) { fail(e); return false; }
   }
@@ -581,38 +645,48 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
   }
   const copyText = (t) => navigator.clipboard.writeText(t).then(() => toast("Link copied"), () => toast("Select the link and copy it", true));
 
+  /** The question for whoever plays from this page. Seats are chosen here or at the table; half an answer outlives a reload. */
   function paintTurn(p) {
     if (G.view.hand) return;
     const key = p ? p.asked + p.task : null;
     if (key === G.turnKey) return;
-    G.turnKey = key;
+    G.turnKey = key; G.targets = G.send = G.choose = null; G.chosen = undefined;
     turn.replaceChildren();
-    if (!p) return;
-    const [log, status] = p.view.split("\n\n# Current state\n");
-    let choice;
-    const choiceBtns = p.choices ? h("div", {class: "choices"}, p.choices.map((c) => {
-      const label = c === null ? (/vote/i.test(p.task) ? "Abstain" : "No one")
-        : typeof c === "number" ? `${c}号 ${G.seatMap[c]?.name || ""}`
-        : {run: "Run", stay: "Stay out", save: "Save them", no: "Don't save", speak: "Just speak",
-           explode: "Speak, then 自爆", up: "Up from my seat", down: "Down from my seat"}[c] || c;
-      const b = h("button", {type: "button", text: label});
-      b.addEventListener("click", () => { choice = c; [...b.parentNode.children].forEach((x) => x.classList.toggle("on", x === b)); });
-      return b;
-    })) : null;
-    const speech = p.fields.includes("speech") ? h("textarea", {placeholder: "What you say to the table", rows: 4}) : null;
-    const claim = p.fields.includes("claim") ? h("input", {placeholder: "Claim, if this speech claims a role: seer 5:wolf 2:good · witch saved 3 · hunter (blank = none)"}) : null;
-    const send = h("button", {class: "primary", type: "button", text: "Send"});
+    if (!p) return paintBoard();
+    const [log, status] = p.view.split("\n\n# Current state\n"), spot = "say:" + base;
+    const kept = keep.get(spot)?.asked === p.asked ? keep.get(spot) : {};
+    const name = (c) => c === null ? (/vote/i.test(p.task) ? "Abstain" : "No one")
+      : typeof c === "number" ? who(c)
+      : {run: "Run", stay: "Stay out", save: "Save them", no: "Don't save", speak: "Just speak",
+         explode: "Speak, then 自爆", up: "Up from my seat", down: "Down from my seat"}[c] || c;
+    const buttons = new Map((p.choices || []).map((c) => [c, h("button", {type: "button", text: name(c), on: {click: () => G.choose(c)}})]));
+    const box = (k, tag, attrs) => p.fields.includes(k) ? h(tag, {...attrs, value: kept[k] || "", on: {input: hold}}) : null;
+    const speech = box("speech", "textarea", {placeholder: "What you say to the table", rows: 4});
+    const claim = box("claim", "input", {placeholder: "Claim, if this speech claims a role: seer 5:wolf 2:good · witch saved 3 · hunter (blank = none)"});
+    const send = h("button", {class: "primary", type: "button", text: "Send", title: speech ? "Send (Ctrl+Enter)" : "Send (Enter)"});
+    function hold() { keep.set(spot, {asked: p.asked, speech: speech?.value, claim: claim?.value, choice: G.chosen}); }
+    G.choose = (c) => {
+      G.chosen = c;
+      buttons.forEach((b, x) => b.classList.toggle("on", x === c));
+      send.textContent = `Send: ${name(c)}`;
+      hold(); paintBoard();
+    };
     send.addEventListener("click", async () => {
-      if (p.choices && choice === undefined) return toast("Pick one first", true);
+      if (p.choices && G.chosen === undefined) return toast("Pick one first", true);
       send.disabled = true;
-      if (await answer({speech: speech?.value || "", choice: choice ?? null, claim: claim?.value.trim() || null})) turn.replaceChildren();
-      else send.disabled = false;
+      if (await answer({speech: speech?.value || "", choice: G.chosen ?? null, claim: claim?.value.trim() || null})) {
+        keep.set(spot, null); G.targets = G.send = null; turn.replaceChildren(); paintBoard();
+      } else send.disabled = false;
     });
-    turn.append(h("div", {class: "turn"},
+    turn.append(h("div", {class: "turn", on: {keydown: (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send.click(); } }}},
       h("div", {class: "task", text: p.task}),
       h("details", {}, h("summary", {text: "What you know"}), h("pre", {text: (status || "").trim()}),
         h("pre", {text: (log || "").trim()})),
-      speech, claim, choiceBtns, h("div", {class: "btns"}, send)));
+      speech, claim, p.choices ? h("div", {class: "choices"}, ...buttons.values()) : null, h("div", {class: "btns"}, send)));
+    G.send = send;
+    G.targets = new Set((p.choices || []).filter((c) => typeof c === "number"));
+    if ("choice" in kept && buttons.has(kept.choice)) G.choose(kept.choice); else paintBoard();
+    if (away) return;   // still reading: the button at the foot of the page says it is their turn
     turn.scrollIntoView({block: "nearest", behavior: "smooth"});
     speech?.focus({preventScroll: true});
   }
@@ -643,7 +717,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
         else setIdx(G.idx, false, true);
         paintRolePills();
       } else if (G.follow) { paintBoard(); paintWait(); }
-      paintTurn(r.pending); paintGuests(r.guests);
+      paintTurn(r.pending); paintGuests(r.guests); paintTitle(); paintLatest();
       if (r.error) toast(r.error, true);
       if (!r.running) clearInterval(timer);
     } catch (e) {

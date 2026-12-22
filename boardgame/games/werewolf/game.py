@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
@@ -113,6 +114,8 @@ class Werewolf:
     def ask(self, s: int, task: str, fields: list[str], choices: list | None = None, doing: str = "deciding",
             secret: bool = False) -> Decision:
         """`doing` is what the watchers read while this seat thinks; `secret` when being asked gives a role away."""
+        if self.players[s].is_human:   # the tasks are worded for a JSON answer: "or null to abstain" → "or abstain"
+            task = re.sub(r"\bnull (to|for|=) ", "", task.replace("(null", "(or null")).replace('hear "speech"', "hear it")
         view = "# What you have seen so far\n" + ("\n".join(self.know[s]) or "(nothing yet)")
         view += STATUS_MARK + self.status(s)
         aids = run_tools(TOOLS, self, s, self.players[s].intelligence, self.tool_rng)

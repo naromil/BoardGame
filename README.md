@@ -24,11 +24,20 @@ who is thinking, night actions, votes with counts, deaths, the sheriff's badge),
 the feed with private thoughts, and a timeline with one block per night and day:
 click a block, a death or a vote to jump there, drag to scrub, ←/→ to step
 (`#/game/<id>/<step>` links to one moment). Click a seat to follow that player.
-With a human seat you answer your turns there, and what the others hide stays
-hidden until the game ends. **Lineups** (drag seats round the table), **Profiles** and
+With a human seat you answer your turns there: when a question is about a player,
+click them at the table. The browser tab says when it is your turn, a half-written
+speech survives leaving the page, and what the others hide stays hidden until the
+game ends. Scroll up to read back and the page stays there while the game goes on;
+**Latest** (End) returns. **Lineups** (drag seats round the table), **Profiles** and
 **Providers** edit the config files (saving rewrites the TOML and drops its
 comments); keys are written to `.env`.
 The server stops after 5 idle minutes, but never while a game is running.
+
+Every operation has a key, named in its tooltip: ←/→, Home, End and Space for the
+timeline, 1–9 and 0 for the seats (follow or choose), G god view, T thoughts, Esc
+to stop following, Enter or Ctrl+Enter to send. In UNO, H goes to your hand, ←/→
+move along it and Enter plays; D draws, K keeps, U calls UNO, A accepts, C
+challenges, and R Y G B name a colour.
 
 ### Several people at one table
 

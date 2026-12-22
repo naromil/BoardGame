@@ -182,21 +182,37 @@ VIEWS.uno = {
             ["score", table.scores[seat] ? `${table.scores[seat]} points` : ""]];
   },
 
+  /** Keys of the hand: H goes to it, ←/→ move along the cards that can be played, the rest are on the buttons. */
+  key(G, k) {
+    const H = G.myHand, on = document.activeElement;
+    if (!H?.keys || !G.follow) return false;
+    if (H.row.contains(on) && (k === "ArrowLeft" || k === "ArrowRight")) {
+      const ok = [...H.row.querySelectorAll(".ok")], i = ok.indexOf(on) + (k === "ArrowRight" ? 1 : -1);
+      ok[(i + ok.length) % ok.length]?.focus();
+      return true;
+    }
+    H.keys[k]?.();
+    return !!H.keys[k];
+  },
+
   /** The player's own hand. A click plays the card; a wild asks for its colour first. */
   hand(G, st, p, answer) {
     if (!st.table) return null;
     const H = G.myHand || (G.myHand = (() => {
-      const say = h("input", {class: "say", placeholder: "Say something…", maxlength: 200});
+      const spot = "say:" + G.base;
+      const say = h("input", {class: "say", placeholder: "Say something…", title: "Said with your next move", maxlength: 200, value: keep.get(spot) || "",
+                              on: {input: () => keep.set(spot, say.value || null)}});
       const top = h("div", {class: "ask"}), row = h("div", {class: "cardsrow"}), acts = h("div", {class: "acts"});
-      return {el: h("div", {class: "uhand"}, top, row, h("div", {class: "talk"}, say, acts)), say, top, row, acts, wild: null, uno: false};
+      return {el: h("div", {class: "uhand"}, top, row, h("div", {class: "talk"}, say, acts)), say, spot, top, row, acts, wild: null, uno: false, keys: {}};
     })());
     const cards = st.hands?.[G.me] || [], key = JSON.stringify([cards, p?.asked, st.table.turn, G.running]);
     if (key === H.key) return H.el;
     if (p?.asked !== H.asked) { H.asked = p?.asked; H.wild = null; H.uno = false; }
     H.key = key;
     const send = async (choice) => {
+      if (H.row.classList.contains("sent")) return;
       H.row.classList.add("sent");
-      if (await answer({choice, speech: H.say.value, uno: H.uno})) H.say.value = "";
+      if (await answer({choice, speech: H.say.value, uno: H.uno})) { H.say.value = ""; keep.set(H.spot, null); }
       else H.row.classList.remove("sent");
     };
     const paint = () => {
@@ -204,25 +220,27 @@ VIEWS.uno = {
       H.el.classList.toggle("myturn", !!p);
       H.top.textContent = p ? p.task : G.running ? "Your hand" : "";
       H.row.classList.remove("sent");
+      H.keys = {};
       H.row.style.setProperty("--n", cards.length);
       H.row.replaceChildren(...cards.map((c) => {
         const ok = canPlay(c), b = h("button", {type: "button", class: "ucbtn" + (ok ? " ok" : "") + (H.wild === c ? " on" : ""), disabled: !ok,
-                                               "aria-label": c, title: c}, cardPic(c, 78));
+                                               "aria-label": c, title: ok ? `Play ${c} (Enter; H goes to your hand)` : c}, cardPic(c, 78));
+        if (ok) H.keys.h ??= () => b.focus();
         b.addEventListener("click", () => { if (isWild(c)) { H.wild = H.wild === c ? null : c; paint(); } else send(c); });
         return b;
       }));
-      const btn = (label, choice, cls = "") => h("button", {type: "button", class: cls, text: label, on: {click: () => send(choice)}});
-      const gems = (prefix) => UNO_COLOURS.map((c) => h("button", {type: "button", class: "gembtn " + c, title: c, "aria-label": "Name " + c,
-                                                                  on: {click: () => send(prefix + c)}}));
+      const act = (key, label, attrs, fn) => (H.keys[key] = fn, h("button", {type: "button", title: `${label} (${key.toUpperCase()})`, ...attrs, on: {click: fn}}));
+      const btn = (key, label, choice, cls = "") => act(key, label, {class: cls, text: label}, () => send(choice));
+      const gems = (prefix) => UNO_COLOURS.map((c) => act(c[0], "Name " + c, {class: "gembtn " + c, "aria-label": "Name " + c}, () => send(prefix + c)));
       H.acts.replaceChildren(...[
-        p?.fields.includes("uno") ? h("button", {type: "button", class: "unobtn" + (H.uno ? " on" : ""), "aria-pressed": H.uno, text: "UNO!",
-                                                on: {click: () => { H.uno = !H.uno; paint(); }}}) : null,
+        p?.fields.includes("uno") ? act("u", "Call UNO", {class: "unobtn" + (H.uno ? " on" : ""), "aria-pressed": String(H.uno), text: "UNO!"},
+                                        () => { H.uno = !H.uno; paint(); }) : null,
         ...(H.wild ? gems(H.wild + " ") : []),
         ...(p && opts.length === 4 && opts[0] === "red" ? gems("") : []),
-        opts.includes("draw") ? btn("Draw a card", "draw") : null,
-        opts.includes("keep") ? btn("Keep it", "keep") : null,
-        opts.includes("accept") ? btn("Take the four", "accept") : null,
-        opts.includes("challenge") ? btn("Challenge", "challenge", "primary") : null].filter(Boolean));
+        opts.includes("draw") ? btn("d", "Draw a card", "draw") : null,
+        opts.includes("keep") ? btn("k", "Keep it", "keep") : null,
+        opts.includes("accept") ? btn("a", "Take the four", "accept") : null,
+        opts.includes("challenge") ? btn("c", "Challenge", "challenge", "primary") : null].filter(Boolean));
       H.say.classList.toggle("hidden", !p);
     };
     paint();

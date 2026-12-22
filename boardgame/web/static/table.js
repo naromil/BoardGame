@@ -96,7 +96,8 @@ function drawToken({name, human}) {
   const role = svg("text", {class: "role", y: r + 32});
   const plate = svg("rect", {class: "plate", y: r + 4});
   const medal = svg("g", {class: "medal"});
-  const g = svg("g", {class: "seat" + (human ? " human" : ""), tabindex: 0, role: "button"},
+  const tip = svg("title", {});
+  const g = svg("g", {class: "seat" + (human ? " human" : ""), tabindex: 0, role: "button"}, tip,
     svg("circle", {class: "spot", r: 92, fill: "url(#gSpot)"}),
     svg("ellipse", {class: "cshadow", cy: 7, rx: r + 3, ry: r + 1}),
     svg("circle", {class: "ring", r: r + 7}),
@@ -106,6 +107,7 @@ function drawToken({name, human}) {
     svg("g", {class: "nameplate"}, plate, nm, role));
   const token = {g, nm, role, medal,
     number(n) { num.textContent = n; },
+    tip(text) { if (tip.textContent !== text) tip.textContent = text; },
     label(name, roleText) {
       nm.textContent = name; role.textContent = roleText;
       const wide = (t, k) => [...t].reduce((a, ch) => a + (ch > "\u2e80" ? 1.9 : 1) * k, 0);

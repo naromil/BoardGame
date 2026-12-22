@@ -41,6 +41,12 @@ function toast(msg, err = false) {
 }
 const fail = (e) => toast(e.message || String(e), true);
 
+/** What someone is in the middle of writing, kept in this tab until it is sent, saved or discarded. */
+const keep = {
+  get(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, JSON.stringify(v)); },
+};
+
 /** A button that asks for a second click instead of a native confirm dialog. */
 function twoClick(label, armedLabel, fn, cls = "danger") {
   let armed = false, timer;
