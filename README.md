@@ -43,7 +43,7 @@ idle minutes, but never while a game is running.
   are written to `.env`. Changes you haven't saved stay in this browser until you
   save or discard them, and Ctrl+Z takes each one back.
 
-Every operation has a key, named in its tooltip: ←/→, Home, End and Space for the
+Keys, also named in the tooltips: ←/→, Home, End and Space for the
 timeline, 1–9 and 0 for the seats (follow or choose), G god view, T thoughts, Esc
 to stop following, Enter or Ctrl+Enter to send, N to continue or play again. In
 UNO, H goes to your hand, ←/→ move along it and Enter plays; D draws, K keeps, U

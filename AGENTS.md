@@ -41,7 +41,7 @@ visible in one place in the code.
 - **Nothing a person wrote is lost**: `keep` holds half-written speeches, `working` the
   unsaved edits of an editor with their undo. What can't be undone takes a second click
   (`twoClick`), never a native dialog.
-- **Every operation has a key**, named in its tooltip: `KEYS` in `game.js`, `key` in a
+- **Playing needs no mouse**: give a new operation a key and name it in its tooltip: `KEYS` in `game.js`, `key` in a
   game's view. Keys do nothing while someone types.
 - Colours keep one meaning everywhere (top of `style.css`): ember leads, wine is wolves
   and death, moss the good side, brass the badge and the gods. Corners are square, motion
