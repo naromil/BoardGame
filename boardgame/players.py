@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import random
 import re
+from collections import deque
 from dataclasses import dataclass, field
 
 from .intelligence import DEFAULT_EFFORT, DEFAULT_INTELLIGENCE
@@ -27,6 +28,14 @@ class Decision:
     fallback: bool = False   # True when the answer was unusable and a random legal one was used
     error: str = ""
     data: dict = field(default_factory=dict)   # the whole answer, for fields beyond speech/choice/thought
+    again: bool = False      # read back from the log of a game being continued
+
+    def record(self, seat: int, task: str, fields: list[str], aids: str) -> dict:
+        """What the log keeps of it: enough to play the same game again (`Replayed`)."""
+        out = {"seat": seat, "task": task, "aids": aids, "choice": self.choice, "speech": self.speech,
+               "thought": self.thought, "fallback": self.fallback, "error": self.error}
+        more = {f: self.data[f] for f in fields if f not in ("speech", "choice", "thought") and self.data.get(f)}
+        return {**out, **({"data": more} if more else {}), **({"again": True} if self.again else {})}
 
 
 class Player:
@@ -39,6 +48,27 @@ class Player:
 
     def decide(self, rules: str, view: str, task: str, fields: list[str], choices: list | None) -> Decision:
         raise NotImplementedError
+
+
+class Replayed:
+    """A player whose answers are read back from the log until they run out; then the player itself is asked."""
+
+    def __init__(self, player: Player, answers: list[dict]):
+        self.player, self.answers = player, deque(answers)
+
+    def __getattr__(self, name):
+        return getattr(self.player, name)
+
+    @property
+    def intelligence(self) -> int | None:
+        return None if self.answers else self.player.intelligence   # no aids are worked out for an answer already given
+
+    def decide(self, *question) -> Decision:
+        if not self.answers:
+            return self.player.decide(*question)
+        e = self.answers.popleft()
+        return Decision(speech=e["speech"], choice=e["choice"], thought=e["thought"], fallback=e["fallback"], error=e["error"],
+                        data=e.get("data", {}), again=True)
 
 
 LANGUAGES = {

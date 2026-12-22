@@ -49,9 +49,9 @@ last_activity = time.monotonic()
 class Desk:
     """Where a running game leaves its question for one human seat and waits for the answer."""
 
-    def __init__(self, seat: int, name: str, host: bool):
+    def __init__(self, seat: int, name: str, host: bool, token: str | None = None):
         self.seat, self.name = seat, name
-        self.token = None if host else secrets.token_urlsafe(12)   # a guest's way in
+        self.token = None if host else token or secrets.token_urlsafe(12)   # a guest's way in
         self.seen: float | None = None                             # when the guest's page last asked
         self.pending: dict | None = None
         self.answers: queue.Queue = queue.Queue()
@@ -112,16 +112,15 @@ class Live:
         self.s.narrator.stop.set()
 
 
-def start_game(body: dict) -> str:
+def sit_down(make, tokens: dict[int, str] = {}) -> str:
+    """Seats the humans at their desks and starts the game that `make(human_factory)` sets up."""
     desks: dict[int, Desk] = {}
 
     def human(seat, name="You", intelligence=None):
-        desks[seat] = Desk(seat, name, host=not desks)   # the first human seat is whoever runs the table
+        desks[seat] = Desk(seat, name, host=not desks, token=tokens.get(seat))   # the first human seat is whoever runs the table
         return WebHuman(desks[seat], intelligence)
 
-    s = session.create(body["lineup"], provider=body.get("provider") or None,
-                       seed=int(body["seed"]) if str(body.get("seed") or "").strip() else None,
-                       lang=body.get("lang") or None, quiet=True, human_factory=human)
+    s = make(human)
     live = Live(s, desks)
     with LOCK:
         SESSIONS[s.id] = live
@@ -129,6 +128,21 @@ def start_game(body: dict) -> str:
         open_guest_door()
     live.thread.start()
     return s.id
+
+
+def start_game(body: dict) -> str:
+    return sit_down(lambda human: session.create(
+        body["lineup"], provider=body.get("provider") or None,
+        seed=int(body["seed"]) if str(body.get("seed") or "").strip() else None,
+        lang=body.get("lang") or None, quiet=True, human_factory=human))
+
+
+def continue_game(gid: str) -> str:
+    live = SESSIONS.get(gid)
+    if live and not live.s.done:
+        raise ValueError("this game is running")
+    links = {d.seat: d.token for d in live.desks.values() if d.token} if live else {}   # the guests' links stay good
+    return sit_down(lambda human: session.resume(gid, human_factory=human), links)
 
 
 def running() -> bool:
@@ -173,6 +187,8 @@ def game_view(gid: str, since: int, desk: Desk | None = None) -> dict:
     mine = desk or (live.desks.get(seat) if live else None)
     view = {"events": ev[since:], "total": len(ev), "filtered": ev is not log, "running": on, "me": seat,
             "pending": mine.pending if on and mine else None, "asking": asking(live), "error": live.s.error if live else ""}
+    if not on and session.can_resume(log):
+        view["paused"] = True
     if on and not desk:
         view["guests"] = [{"seat": d.seat, "name": d.name, "link": guest_link(d), "state": d.guest_state(),
                            "asked": bool(d.pending)} for d in live.desks.values() if d.token]
@@ -182,7 +198,7 @@ def game_view(gid: str, since: int, desk: Desk | None = None) -> dict:
 def game_summary(path: Path) -> dict:
     ev = session.read_log(path)
     start = next((e for e in ev if e["kind"] == "start"), {})
-    end = next((e for e in ev if e["kind"] == "end"), None)
+    end = next((e for e in ev if e["kind"] == "end"), None)   # a stopped game has none: it can go on
     sid = path.stem
     live = SESSIONS.get(sid)
     return {"id": sid, "lineup": start.get("lineup"), "game": start.get("game"), "seed": start.get("seed"),
@@ -523,6 +539,13 @@ class Handler(BaseHTTPRequestHandler):
                 if live:
                     live.stop()
                 return self.send_json(200, {"ok": True})
+            if p[2:] == ["continue"] and method == "POST":
+                return self.send_json(200, {"id": continue_game(gid)})
+            if p[2:] == ["finish"] and method == "POST":
+                if live and not live.s.done:
+                    raise ValueError("stop the game first")
+                session.finish(gid)
+                return self.send_json(200, {"ok": True})
 
         return self.send_json(404, {"error": "not found"})
 
@@ -552,7 +575,9 @@ class GuestHandler(Handler):
             if not found:
                 return self.send_json(404, {"error": "This link is no longer good. Ask for a new one."})
             gid, desk = found
-            last_activity = desk.seen = time.monotonic()
+            desk.seen = time.monotonic()
+            if not SESSIONS[gid].s.done:   # a page left open on a stopped game doesn't keep the server up
+                last_activity = desk.seen
             if method == "GET" and len(parts) == 3:
                 return self.send_json(200, game_view(gid, int((parse_qs(url.query).get("since") or ["0"])[0]), desk))
             if method == "POST" and parts[3:] == ["answer"]:

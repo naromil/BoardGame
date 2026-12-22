@@ -171,7 +171,8 @@ async function pageGames() {
   const [lineups, prov, games] = await Promise.all([api("GET", "/api/lineups"), api("GET", "/api/providers"),
                                                     api("GET", "/api/games")]);
   const names = Object.keys(lineups);
-  const lineupSel = select(names.map((n) => [n, `${n} · ${lineups[n].seats?.length || 0} seats`]), names[0]);
+  const last = games.find((g) => lineups[g.lineup])?.lineup || names[0];   // most often the next game is another of the last
+  const lineupSel = select(names.map((n) => [n, `${n} · ${lineups[n].seats?.length || 0} seats`]), last);
   const desc = h("div", {class: "aidnote"});
   const showDesc = () => desc.textContent = lineups[lineupSel.value]?.description || "";
   lineupSel.addEventListener("change", showDesc); showDesc();

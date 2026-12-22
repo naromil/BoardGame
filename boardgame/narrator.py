@@ -18,19 +18,37 @@ COLORS = {"night": "\033[38;5;61m", "day": "\033[38;5;179m", "death": "\033[38;5
           "wolf": "\033[38;5;131m", "good": "\033[38;5;108m", "info": "\033[38;5;245m", "speech": ""}
 
 
+def append_to(path: Path):
+    """Opens a log to write on, dropping a last line that was cut off while it was being written."""
+    data = path.read_bytes()
+    with open(path, "r+b") as f:
+        f.truncate(data.rfind(b"\n") + 1)
+    return open(path, "a", encoding="utf-8")
+
+
 class GameStopped(Exception):
     """Raised inside a running game when someone stops it."""
 
 
+class Diverged(Exception):
+    """A game being continued did not repeat what its log says: its rules changed since."""
+
+
 class Narrator:
-    def __init__(self, log_path: Path | None, reveal: bool, thoughts: bool, color: bool | None = None, quiet=False):
+    """`past` is for a game being continued: the events its log already holds. The game plays them again from its logged
+    answers; nothing is written until it does something new, and from there on the same log goes on."""
+
+    def __init__(self, log_path: Path | None, reveal: bool, thoughts: bool, color: bool | None = None, quiet=False,
+                 past: list[dict] | None = None):
         self.stop = threading.Event()
         self.asking: dict[int, dict] = {}   # seat → what they are being asked right now (not logged)
         self.reveal = reveal
         self.thoughts = thoughts and reveal
         self.color = sys.stdout.isatty() if color is None else color
         self.quiet = quiet
-        self.log = open(log_path, "w", encoding="utf-8") if log_path else None
+        self.past = [self._plain(e) for e in past or []]
+        self.lock = threading.Lock()        # votes are asked for in several threads
+        self.log = open(log_path, "w", encoding="utf-8") if log_path and past is None else None
         self.log_path = log_path
 
     def _c(self, kind: str, text: str) -> str:
@@ -38,15 +56,35 @@ class Narrator:
 
     def event(self, kind: str, data: dict, text: str | None = None, secret: bool = False):
         """Record an event. Secret events (night actions, roles) print only in god view; all are logged."""
-        if self.stop.is_set() and kind != "end":
+        if self.stop.is_set() and kind not in ("end", "stop"):
             raise GameStopped()
-        if self.log:
-            self.log.write(json.dumps({"t": round(time.time(), 2), "kind": kind, "secret": secret, **data},
-                                      ensure_ascii=False) + "\n")
-            self.log.flush()
+        with self.lock:
+            again = data.pop("again", False)
+            if self.past:
+                e = self._plain({"kind": kind, "secret": secret, **data})
+                if e in self.past:
+                    self.past.remove(e)
+                    return
+                # only the votes still missing when the game stopped may come among those it had
+                if again or kind not in ("decision", "info", "stop"):
+                    raise Diverged()
+            if self.log is None and self.log_path:
+                self.log = append_to(self.log_path)
+                self._write("resume", {})
+            self._write(kind, {"secret": secret, **data})
         if text is None or self.quiet or (secret and not self.reveal):
             return
         print(self._c(kind, text), flush=True)
+
+    def _write(self, kind: str, data: dict):
+        if self.log:
+            self.log.write(json.dumps({"t": round(time.time(), 2), "kind": kind, **data}, ensure_ascii=False) + "\n")
+            self.log.flush()
+
+    @staticmethod
+    def _plain(e: dict) -> dict:
+        """An event as the log gives it back, without what differs between two plays of the same game."""
+        return {k: v for k, v in json.loads(json.dumps(e)).items() if k not in ("t", "aids")}
 
     @contextmanager
     def waiting(self, seat: int, doing: str, secret: bool = False):

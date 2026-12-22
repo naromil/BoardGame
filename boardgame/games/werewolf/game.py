@@ -123,8 +123,7 @@ class Werewolf:
             view += "\n\n" + aids
         with self.narr.waiting(s, doing, secret or self.dark):
             d = self.players[s].decide(self.rules, view, task, fields, choices)
-        self.narr.event("decision", {"seat": s, "task": task, "aids": aids, "choice": d.choice, "speech": d.speech,
-                                     "thought": d.thought, "fallback": d.fallback, "error": d.error}, secret=True)
+        self.narr.event("decision", d.record(s, task, fields, aids), secret=True)
         if d.fallback:
             self.narr.event("info", {}, f"   (seat {s}: no usable answer, played at random: {d.error[:120]})",
                             secret=True)

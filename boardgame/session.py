@@ -9,7 +9,8 @@ from pathlib import Path
 
 from . import config
 from .games import get_game
-from .narrator import GameStopped, Narrator
+from .narrator import Diverged, GameStopped, Narrator, append_to
+from .players import Replayed
 
 LOGS = config.ROOT / "logs"
 
@@ -34,12 +35,12 @@ class Session:
             self.result = self.game.run()
             self.adjust_difficulty()
         except GameStopped:
-            self.narrator.stop.clear()
-            self.narrator.event("end", {"winner": "stopped", "reason": "stopped by you"}, "Stopped.")
+            self.narrator.event("stop", {"reason": "stopped by you"}, "Stopped.")
+        except Diverged:   # its log is as it was
+            self.error = "This game was played with other rules than today's, so it can't be continued."
         except Exception as e:  # keep the log readable when something breaks mid-game
             self.error = f"{type(e).__name__}: {e}"
-            self.narrator.stop.clear()
-            self.narrator.event("end", {"winner": "error", "reason": self.error}, f"Error: {self.error}")
+            self.narrator.event("stop", {"reason": self.error}, f"Error: {self.error}")
             raise
         finally:
             self.done = True
@@ -66,21 +67,56 @@ def create(lineup_name: str, *, lineup: dict | None = None, provider: str | None
         lineup["language"] = lang
     seed = seed if seed is not None else int(time.time())
     players = config.seat_players(lineup, provider_override=provider, seed=seed, human_factory=human_factory)
-    has_human = any(p.is_human for p in players)
     LOGS.mkdir(exist_ok=True)
     sid = f"{time.strftime('%Y%m%d-%H%M%S')}-{lineup.get('game')}-{seed}"
     log_path = LOGS / f"{sid}.jsonl"
-    narr = Narrator(log_path, reveal=not has_human, thoughts=thoughts, quiet=quiet)
+    narr = Narrator(log_path, reveal=not any(p.is_human for p in players), thoughts=thoughts, quiet=quiet)
     narr.event("start", {"lineup": lineup_name, "seed": seed, "game": lineup.get("game"),
                          "language": lineup.get("language", "zh"), "options": lineup.get("options", {}),
                          "seats": [{"seat": p.seat, "name": p.name, "human": p.is_human,
                                     "intelligence": p.intelligence, "auto": getattr(p, "auto", False),
                                     "title": getattr(getattr(p, "profile", None), "title", ""),
                                     "provider": getattr(getattr(p, "provider", None), "name", None)}
-                                   for p in players]},
+                                   for p in players],
+                         "seating": lineup, "provider": provider},   # what `resume` seats again
                f"Seed {seed} · log {log_path.relative_to(config.ROOT) if log_path.is_relative_to(config.ROOT) else log_path}")
+    return _session(sid, lineup_name, lineup, seed, log_path, players, narr)
+
+
+def _session(sid, name, lineup, seed, log_path, players, narr) -> Session:
     game = get_game(lineup["game"]).Game(players, lineup.get("options", {}), narr, seed=seed)
-    return Session(sid, lineup_name, lineup, seed, log_path, players, narr, game)
+    return Session(sid, name, lineup, seed, log_path, players, narr, game)
+
+
+def can_resume(events: list[dict]) -> bool:
+    """Stopped, broken off by an error, or cut off with the server; and logged with all it takes to go on."""
+    return bool(events) and "seating" in events[0] and not any(e["kind"] == "end" for e in events)
+
+
+def resume(sid: str, *, quiet: bool = True, human_factory=None) -> Session:
+    """The same game again: the seed deals the same, each player repeats their logged answers, and it goes on from there."""
+    log_path = LOGS / f"{sid}.jsonl"
+    events = read_log(log_path)
+    if not can_resume(events):
+        raise ValueError("this game can't be continued")
+    start, past = events[0], [e for e in events[1:] if e["kind"] not in ("stop", "resume")]
+    lineup, seed = start["seating"], start["seed"]
+    players = config.seat_players(lineup, provider_override=start["provider"], seed=seed, human_factory=human_factory)
+    for p, was in zip(players, start["seats"]):
+        p.intelligence, p.auto = was["intelligence"], was["auto"]   # "auto" may have moved since
+    narr = Narrator(log_path, reveal=not any(p.is_human for p in players), thoughts=False, quiet=quiet, past=past)
+    said = [e for e in past if e["kind"] == "decision"]
+    players = [Replayed(p, [e for e in said if e["seat"] == p.seat]) for p in players]
+    return _session(sid, start["lineup"], lineup, seed, log_path, players, narr)
+
+
+def finish(sid: str):
+    """Ends a stopped game for good, which opens what its players hid."""
+    path = LOGS / f"{sid}.jsonl"
+    if not can_resume(read_log(path)):
+        raise ValueError("this game is over already")
+    with append_to(path) as f:
+        f.write(json.dumps({"t": round(time.time(), 2), "kind": "end", "winner": "stopped", "reason": "ended by you"}) + "\n")
 
 
 def read_log(path: Path) -> list[dict]:

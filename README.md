@@ -18,27 +18,36 @@ Python 3.11+ standard library only; no install step.
 ./gui            # or "The Table" in the app menu after ./install.sh
 ```
 
-A local page (http://127.0.0.1:8767/) for everything. **Games** starts a game
-and lists past ones. A game page shows the round table (speeches as bubbles,
-who is thinking, night actions, votes with counts, deaths, the sheriff's badge),
-the feed with private thoughts, and a timeline with one block per night and day:
-click a block, a death or a vote to jump there, drag to scrub, ←/→ to step
-(`#/game/<id>/<step>` links to one moment). Click a seat to follow that player.
-With a human seat you answer your turns there: when a question is about a player,
-click them at the table. The browser tab says when it is your turn, a half-written
-speech survives leaving the page, and what the others hide stays hidden until the
-game ends. Scroll up to read back and the page stays there while the game goes on;
-**Latest** (End) returns. **Lineups** (drag seats round the table), **Profiles** and
-**Providers** edit the config files (saving, Ctrl+S, rewrites the TOML and drops
-its comments); keys are written to `.env`. Changes you haven't saved stay in this
-browser until you save or discard them, and Ctrl+Z takes each one back.
-The server stops after 5 idle minutes, but never while a game is running.
+A local page (http://127.0.0.1:8767/) for everything. The server stops after 5
+idle minutes, but never while a game is running.
+
+- **Games** starts a game and lists past ones. A game page shows the round table
+  (speeches as bubbles, who is thinking, night actions, votes with counts, deaths,
+  the sheriff's badge), the feed with private thoughts, and a timeline with one
+  block per night and day: click a block, a death or a vote to jump there, drag to
+  scrub, ←/→ to step (`#/game/<id>/<step>` links to one moment). Click a seat to
+  follow that player. Scroll up to read back and the page stays there while the
+  game goes on; **Latest** (End) returns.
+- **With a human seat** you answer your turns there: when a question is about a
+  player, click them at the table. The browser tab says when it is your turn, a
+  half-written speech survives leaving the page, and what the others hide stays
+  hidden until the game ends.
+- **Stop and continue.** A game can be stopped and continued later, also after the
+  server or the computer went down in the middle: the same seed deals the same
+  game, everyone repeats the answers in the log, and it goes on from there without
+  asking a model again. A stopped game with a human seat keeps its secrets until
+  you **End and reveal** it. **Play again** deals a finished game's lineup anew.
+  Games logged before 2026-12-21 can only be watched.
+- **Lineups** (drag seats round the table), **Profiles** and **Providers** edit the
+  config files (saving, Ctrl+S, rewrites the TOML and drops its comments); keys
+  are written to `.env`. Changes you haven't saved stay in this browser until you
+  save or discard them, and Ctrl+Z takes each one back.
 
 Every operation has a key, named in its tooltip: ←/→, Home, End and Space for the
 timeline, 1–9 and 0 for the seats (follow or choose), G god view, T thoughts, Esc
-to stop following, Enter or Ctrl+Enter to send. In UNO, H goes to your hand, ←/→
-move along it and Enter plays; D draws, K keeps, U calls UNO, A accepts, C
-challenges, and R Y G B name a colour.
+to stop following, Enter or Ctrl+Enter to send, N to continue or play again. In
+UNO, H goes to your hand, ←/→ move along it and Enter plays; D draws, K keeps, U
+calls UNO, A accepts, C challenges, and R Y G B name a colour.
 
 ### Several people at one table
 
@@ -181,6 +190,7 @@ Add a package under `boardgame/games/` exposing `Game(players, options,
 narrator, seed).run()`, `DESCRIPTION`, `OPTIONS` and `AIDS`, and register it in
 `boardgame/games/__init__.py` (which lists what each is). To draw it, add
 `web/static/<game>.js` with its entry in `VIEWS` (see `game.js` and `uno.js`).
+AGENTS.md lists what the rest of the program relies on.
 Log anything private with `secret=True` and `to: [seats]`: a human sees only the
 secrets addressed to their seat. Ask players through `Player.decide(rules, view,
 task, fields, choices)`; humans and AIs answer the same way.

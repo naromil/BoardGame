@@ -127,6 +127,8 @@ class SeatsTest(unittest.TestCase):
     def test_after_the_game_everything_is_open(self):
         server.SESSIONS[self.id].stop()
         self.wait(lambda: server.SESSIONS[self.id].s.done)
+        self.assertTrue(call(self.s)[1]["filtered"])   # only stopped: it can go on, so nothing is shown yet
+        self.assertEqual(call(self.g + "/finish", "POST", {})[0], 200)
         v = call(self.s)[1]
         self.assertFalse(v["filtered"] or v["running"])
         self.assertEqual({e["seat"] for e in v["events"] if e["kind"] == "hand"}, {1, 2, 3})

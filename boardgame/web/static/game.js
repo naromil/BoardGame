@@ -41,7 +41,7 @@ function tallyOf(ballots, sheriff) {
 
 /** `base` is where the game is read from: the host's `/api/games/<id>`, or a guest's own seat. */
 async function pageGame(id, startAt, base = `/api/games/${id}`) {
-  const G = {events: [], nodes: [], phases: [], idx: -1, follow: true, running: true, playing: null, asking: [],
+  const G = {events: [], nodes: [], phases: [], idx: -1, follow: true, running: true, paused: false, playing: null, asking: [],
              god: true, me: null, filtered: false, view: {}, seats: [], seatMap: {}, board: null, turnKey: null, picked: null,
              targets: null, chosen: undefined, send: null, base};
   const feed = h("div", {class: "feed"});
@@ -56,9 +56,25 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
   const latest = h("button", {class: "latest hidden", type: "button", on: {click: () => toLatest()}});
   const godBox = h("input", {type: "checkbox", checked: true});
   const thBox = h("input", {type: "checkbox", checked: true});
-  const stopBtn = twoClick("Stop game", "Click again to stop", async () => {
-    try { await api("POST", `/api/games/${id}/stop`); toast("Stopping after the current answer"); } catch (e) { fail(e); }
-  });
+  const act = (path, then) => async () => { try { const r = await api("POST", path); then(r); } catch (e) { fail(e); } };
+  const stopBtn = h("button", {type: "button", class: "danger", text: "Stop game", title: "You can continue it later",
+                               on: {click: act(`/api/games/${id}/stop`, () =>
+    G.asking.some((a) => !G.seatMap[a.seat].human) && toast("Stopping after the current answer"))}});
+  const goOnBtn = h("button", {type: "button", class: "primary", text: "Continue", title: "Go on from here (N)",
+                               on: {click: act(`/api/games/${id}/continue`, () => { G.running = true; paintButtons(); listen(); poll(); })}});
+  const openBtn = twoClick("End and reveal", "Click again to end it", act(`/api/games/${id}/finish`, () => { listen(); poll(); }));
+  const againBtn = h("button", {type: "button", text: "Play again", title: "The same lineup, dealt anew (N)", on: {click: async () => {
+    const s = G.events[0];
+    try { location.hash = "#/game/" + (await api("POST", "/api/games", {lineup: s.lineup, provider: s.provider || "", lang: s.language})).id; }
+    catch (e) { fail(e); }
+  }}});
+  /** What can be done with the game itself: stop it, go on with it, or play it again. */
+  function paintButtons() {
+    const show = (b, on) => b.classList.toggle("hidden", !on);
+    show(stopBtn, G.running); show(delBtn, !G.running);
+    show(goOnBtn, !G.running && G.paused); show(openBtn, !G.running && G.paused && G.hasHuman);
+    show(againBtn, !G.running && !G.paused);
+  }
   const delBtn = twoClick("Delete", "Click again to delete", async () => {
     try { await api("DELETE", `/api/games/${id}`); location.hash = "#/"; } catch (e) { fail(e); }
   });
@@ -70,7 +86,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
       h("div", {class: "scrub"}, playBtn, track, pos),
       h("div", {class: "toggles"},
         h("label", {title: "Roles, night actions and thoughts (G)"}, godBox, "God view"), h("label", {title: "Show private thoughts (T)"}, thBox, "Thoughts"),
-        h("span", {class: "spacer"}), h("span", {class: "hostonly"}, stopBtn, delBtn))),
+        h("span", {class: "spacer"}), h("span", {class: "hostonly btns"}, goOnBtn, againBtn, stopBtn, openBtn, delBtn))),
     h("section", {}, guests, card, feed, waitLine, turn, latest)));
   $main.append(root);
 
@@ -86,6 +102,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     " ": () => playBtn.click(),
     g: () => press(godBox), t: () => press(thBox),
     Enter: () => G.send?.click(),
+    n: () => GUEST || [goOnBtn, againBtn].find((b) => !b.classList.contains("hidden"))?.click(),
     Escape: () => G.picked && pick(null),
   };
   const keys = (e) => {
@@ -175,6 +192,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
       if (e.ballots) { st.vote = {k, ballots: e.ballots, label: voteLabel(e), sheriff: st.sheriff}; st.say = null; }
       if (e.exploded) st.exploded = {k, seat: e.exploded}; else if (e.kind !== "info") st.exploded = null;
       if (e.kind === "end") st.end = e;
+      if (e.kind === "stop") st.stopped = e; else if (e.kind === "resume") st.stopped = null;
       G.view.step?.(st, e, G);
     }
     return st;
@@ -204,7 +222,11 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
       t.number(st.seat);
       t.moveTo(onRay(i, n, TB.seat));
       t.g.addEventListener("click", () => touchSeat(st.seat));
-      t.g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); touchSeat(st.seat); } });
+      t.g.addEventListener("keydown", (e) => { 
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        if (e.key === "Enter" && G.chosen === st.seat) G.send?.click(); else touchSeat(st.seat);
+      });
       tokens[st.seat] = t; at[st.seat] = i;
       T.tokens.append(t.g);
     });
@@ -298,6 +320,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
 
   function caption(st, live) {
     if (st.end) return [st.end.reason, ""];
+    if (st.stopped && !live.length) return [cap(st.stopped.reason), "it can be continued"];
     const own = G.view.caption?.(st, live, G);
     if (own) return own;
     if (live.length === 1) return [who(live[0].seat), `${live[0].doing} · ${secs(live[0])}`];
@@ -311,6 +334,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     if (st.vote) return [st.vote.label.replace(/^Day \d+ /, ""), ""];
     return ["", ""];
   }
+  const cap = (t) => t[0].toUpperCase() + t.slice(1);
   /** A night action as one sentence naming who did it to whom. */
   function actText(a) {
     const by = a.by.length > 1 ? "The wolves" : who(a.by[0]), to = who(a.target);
@@ -461,6 +485,8 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
         e.claim ? h("div", {class: "claim", text: "claims " + e.claim}) : null,
         e.thought ? h("div", {class: "th", text: "⟨" + e.thought + "⟩"}) : null);
     }
+    if (e.kind === "stop") return h("div", {class: "line", text: cap(e.reason) + "."});
+    if (e.kind === "resume") return h("div", {class: "line", text: "The game goes on."});
     if (e.kind === "end") return h("div", {class: "end", text: `${winText(e.winner)}: ${e.reason}`});
     if (!e.text) return null;
     if (e.ballots) {
@@ -678,7 +704,9 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
         keep.set(spot, null); G.targets = G.send = null; turn.replaceChildren(); paintBoard();
       } else send.disabled = false;
     });
-    turn.append(h("div", {class: "turn", on: {keydown: (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send.click(); } }}},
+    turn.append(h("div", {class: "turn", on: {keydown: (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey || e.target.matches(".choices .on"))) { e.preventDefault(); send.click(); }
+    }}},
       h("div", {class: "task", text: p.task}),
       h("details", {}, h("summary", {text: "What you know"}), h("pre", {text: (status || "").trim()}),
         h("pre", {text: (log || "").trim()})),
@@ -702,12 +730,11 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
       if (G.filtered && !r.filtered) return route();   // the game ended: the whole log is open now, so read it afresh
       G.filtered = r.filtered;
       const follow = G.follow || pace !== null, first = G.idx < 0;
-      G.running = r.running;
+      G.running = r.running; G.paused = !!r.paused;
       G.asking = r.asking || [];
       if (r.events.length) addEvents(r.events);
-      stopBtn.classList.toggle("hidden", !r.running);
-      delBtn.classList.toggle("hidden", r.running);
-      const canGod = !G.hasHuman || !r.running;
+      paintButtons();
+      const canGod = !G.hasHuman || !(r.running || r.paused);
       godBox.disabled = !canGod;
       if (!canGod && G.god) { G.god = false; godBox.checked = false; }
       if (r.events.length) {
@@ -719,13 +746,17 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
       } else if (G.follow) { paintBoard(); paintWait(); }
       paintTurn(r.pending); paintGuests(r.guests); paintTitle(); paintLatest();
       if (r.error) toast(r.error, true);
-      if (!r.running) { clearInterval(timer); keep.set("say:" + base, null); }
+      if (r.running) return;
+      if (!r.paused) keep.set("say:" + base, null);
+      if (!r.paused || !GUEST) clearInterval(timer);   // a guest waits for the host to go on
     } catch (e) {
       if (e.status || lost++ > 60) { fail(e); clearInterval(timer); if (!G.events.length) throw e; }
       else { waitLine.classList.remove("hidden"); waitLine.textContent = "Lost the table; trying again…"; }
     } finally { polling = false; }
   }
-  const timer = setInterval(poll, 1000);
+  let timer;
+  const listen = () => { clearInterval(timer); timer = setInterval(poll, 1000); };
+  listen();
   onLeave(() => clearInterval(timer));
   await poll();
   if (startAt !== undefined && G.events.length) setIdx(Math.min(+startAt, G.events.length - 1), true);
