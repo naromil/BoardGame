@@ -151,6 +151,9 @@ button:disabled { opacity: .4; cursor: default; }
   padding: 4px 8px; border: 1px solid var(--line-2); color: var(--ink-2); text-transform: uppercase; }
 .pill.good { color: #a8d0b4; border-color: var(--moss); background: var(--moss-deep); }
 .pill.wolves { color: #f0c2d2; border-color: var(--wine); background: var(--wine-deep); }
+.pill.unsaved { color: var(--brass-hi); border-color: var(--brass-lo); }
+.head:has(.edits) { position: sticky; top: 0; z-index: 4; margin: -8px 0 6px; padding: 8px 0; background: linear-gradient(var(--ground) 82%, transparent); }
+.edits { display: inline-flex; gap: 6px; align-items: center; } .list .r .pill { margin-right: 8px; }
 .pill.live { color: var(--accent); border-color: var(--accent); }
 .pill.live::before { content: ""; display: inline-block; width: 6px; height: 6px; background: var(--accent);
   margin-right: 6px; vertical-align: 1px; animation: breathe 2.4s var(--ease) infinite; }

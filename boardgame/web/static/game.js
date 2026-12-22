@@ -719,7 +719,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
       } else if (G.follow) { paintBoard(); paintWait(); }
       paintTurn(r.pending); paintGuests(r.guests); paintTitle(); paintLatest();
       if (r.error) toast(r.error, true);
-      if (!r.running) clearInterval(timer);
+      if (!r.running) { clearInterval(timer); keep.set("say:" + base, null); }
     } catch (e) {
       if (e.status || lost++ > 60) { fail(e); clearInterval(timer); if (!G.events.length) throw e; }
       else { waitLine.classList.remove("hidden"); waitLine.textContent = "Lost the table; trying again…"; }

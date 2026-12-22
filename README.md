@@ -29,8 +29,9 @@ click them at the table. The browser tab says when it is your turn, a half-writt
 speech survives leaving the page, and what the others hide stays hidden until the
 game ends. Scroll up to read back and the page stays there while the game goes on;
 **Latest** (End) returns. **Lineups** (drag seats round the table), **Profiles** and
-**Providers** edit the config files (saving rewrites the TOML and drops its
-comments); keys are written to `.env`.
+**Providers** edit the config files (saving, Ctrl+S, rewrites the TOML and drops
+its comments); keys are written to `.env`. Changes you haven't saved stay in this
+browser until you save or discard them, and Ctrl+Z takes each one back.
 The server stops after 5 idle minutes, but never while a game is running.
 
 Every operation has a key, named in its tooltip: ←/→, Home, End and Space for the

@@ -41,10 +41,10 @@ function toast(msg, err = false) {
 }
 const fail = (e) => toast(e.message || String(e), true);
 
-/** What someone is in the middle of writing, kept in this tab until it is sent, saved or discarded. */
+/** What someone is in the middle of writing, kept in this browser until it is sent, saved or discarded. */
 const keep = {
-  get(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch { return null; } },
-  set(k, v) { if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, JSON.stringify(v)); },
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); },
 };
 
 /** A button that asks for a second click instead of a native confirm dialog. */
@@ -65,6 +65,52 @@ function twoClick(label, armedLabel, fn, cls = "danger") {
 function head(title, ...extra) {
   return h("div", {class: "head"}, h("h2", {text: title}), h("div", {class: "rule"}), ...extra);
 }
+/** The working copy behind an editor. The page edits `v` in place and nothing else changes: `watch` notices every edit
+    inside its element, keeps it until it is saved or discarded, even over a reload, and can take each one back. */
+function working(spot, saved) {
+  const flat = (v) => JSON.stringify(v, (_, x) => x === null || x === "" || (Array.isArray(x) && !x.length) ? undefined : x);
+  const key = "edit:" + spot, kept = keep.get(key);
+  let start = flat(saved), now = kept?.now ?? start, past = kept?.past ?? [], last = null, over = false;
+  const D = {v: JSON.parse(now)};
+  const note = h("span", {class: "pill unsaved", text: "unsaved"});
+  const undoBtn = h("button", {type: "button", class: "ghost", text: "Undo", title: "Undo the last change (Ctrl+Z)", on: {click: () => D.undo()}});
+  const dropBtn = h("button", {type: "button", class: "ghost", text: "Discard", title: "Back to what is saved",
+                               on: {click: () => { past.push(now); show(start); }}});
+  D.bar = h("span", {class: "edits"}, note, undoBtn, dropBtn);
+  const store = () => keep.set(key, now === start && !past.length ? null : {now, past: past.slice(-60)});
+  const paint = () => {
+    const dirty = now !== start;
+    note.classList.toggle("hidden", !dirty); dropBtn.classList.toggle("hidden", !dirty); undoBtn.classList.toggle("hidden", !past.length);
+  };
+  /** Draws the page again from `text`, where it was scrolled to. */
+  async function show(text) { over = true; now = text; store(); const y = scrollY; await route(); scrollTo(0, y); }
+  D.undo = () => past.length && show(past.pop());
+  D.saved = () => { start = now = flat(D.v); past = []; last = null; store(); paint(); };
+  D.forget = () => keep.set(key, null);
+  D.watch = (el, save) => {
+    const look = (e) => {   // runs after the control's own handler, as the event bubbles up
+      const text = flat(D.v);
+      if (over || text === now) return;   // over: this page is about to be drawn again
+      if (e.type !== "input" || e.target !== last) past.push(now);   // typing in one box is one step
+      last = e.type === "input" ? e.target : null;
+      now = text; store(); paint();
+    };
+    ["input", "change", "click", "keydown", "pointerup"].forEach((t) => el.addEventListener(t, look));
+    const keys = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (e.key === "s") { e.preventDefault(); save.click(); }
+      if (e.key === "z" && !e.shiftKey && !document.activeElement.matches("textarea, input:not([type=checkbox])")) { e.preventDefault(); D.undo(); }
+    };
+    save.title = "Save (Ctrl+S)";
+    document.addEventListener("keydown", keys);
+    onLeave(() => document.removeEventListener("keydown", keys));
+    paint();
+  };
+  return D;
+}
+/** Marks what has unsaved changes in the lists. */
+const unsaved = (spot) => keep.get("edit:" + spot) ? h("span", {class: "pill unsaved", text: "unsaved"}) : null;
+
 function field(label, input, hint) {
   return h("label", {class: "f"}, label, input, hint ? h("span", {class: "hint", text: hint}) : null);
 }
@@ -167,25 +213,23 @@ async function pageGames() {
 }
 
 // ── profiles ───────────────────────────────────────────────────────
-let profileDraft = null;
-
 async function pageProfiles(id) {
   const [M, profiles, prov] = await Promise.all([meta(), api("GET", "/api/profiles"), api("GET", "/api/providers")]);
   const list = h("div", {class: "list"}, profiles.map((p) => h("a", {href: "#/profiles/" + p.id, "aria-current": p.id === id ? "true" : "false"},
     h("span", {class: "t"}, p.name, h("span", {class: "dim", text: "  " + (p.title || "")})),
-    h("span", {class: "r", text: p.provider || ""}))));
-  const left = h("section", {}, head("Profiles", h("button", {type: "button", text: "New", on: {click: () => {
-    profileDraft = null; location.hash = "#/profiles/:new"; }}})), list);
+    h("span", {class: "r"}, p.id === id ? "" : unsaved("profiles/" + p.id), p.provider || ""))));
+  const left = h("section", {}, head("Profiles", h("button", {type: "button", text: "New", on: {click: () => location.hash = "#/profiles/:new"}})), list);
   const right = h("section", {});
   $main.append(h("div", {class: "grid2"}, left, right));
   if (!id) { right.append(h("div", {class: "empty", text: "Pick a profile, or make a new one."})); return; }
 
   const isNew = id === ":new";
-  const p = isNew ? (profileDraft || {name: "", aggression: 3, deception: 3, trust: 3, risk: 3, verbosity: 2})
-                  : profiles.find((x) => x.id === id);
+  const p = isNew ? {name: "", aggression: 3, deception: 3, trust: 3, risk: 3, verbosity: 2} : profiles.find((x) => x.id === id);
   if (!p) { right.append(h("div", {class: "empty", text: "No such profile."})); return; }
-  const v = {...p};
-  const idIn = h("input", {value: isNew ? "" : id, disabled: !isNew, placeholder: "lowercase id, e.g. iris"});
+  const {intelligence: _i, effort: _e, ...mine} = p;   // seat settings now (lineups)
+  const D = working("profiles/" + id, mine), v = D.v;
+  const idIn = h("input", {value: v.id || "", disabled: !isNew, placeholder: "lowercase id, e.g. iris"});
+  idIn.addEventListener("input", () => v.id = idIn.value);
   const inp = (k, ph) => { const el = h("input", {value: v[k] ?? "", placeholder: ph || ""}); el.addEventListener("input", () => v[k] = el.value); return el; };
   const area = (k, ph, list = false) => {
     const el = h("textarea", {placeholder: ph || "", rows: list ? 3 : 4});
@@ -193,7 +237,6 @@ async function pageProfiles(id) {
     el.addEventListener("input", () => v[k] = list ? lines(el.value) : el.value);
     return el;
   };
-  delete v.intelligence; delete v.effort;   // seat settings now (lineups)
   const provSel = select([["", "lineup decides"], ...Object.keys(prov.providers).map((n) => [n, n])], v.provider || "");
   provSel.addEventListener("change", () => v.provider = provSel.value || null);
   const temp = h("input", {value: v.temperature ?? "", placeholder: "provider default", inputmode: "decimal"});
@@ -209,15 +252,17 @@ async function pageProfiles(id) {
   save.addEventListener("click", async () => {
     const pid = isNew ? idIn.value.trim() : id;
     if (!pid) return toast("Give it an id", true);
-    try { await api("PUT", "/api/profiles/" + pid, v); toast("Saved"); profileDraft = null;
+    try { await api("PUT", "/api/profiles/" + pid, v); toast("Saved"); D.forget();
           if (isNew) location.hash = "#/profiles/" + pid; else route(); } catch (e) { fail(e); }
   });
   const dup = h("button", {type: "button", text: "Duplicate", on: {click: () => {
-    profileDraft = {...v, name: v.name + " II"}; location.hash = "#/profiles/:new"; route(); }}});
+    const was = keep.get("edit:profiles/:new");   // a new profile already begun is one Undo away
+    keep.set("edit:profiles/:new", {now: JSON.stringify({...v, id: "", name: (v.name || "") + " II"}), past: was ? [...was.past, was.now] : []});
+    location.hash = "#/profiles/:new"; }}});
   const del = isNew ? null : twoClick("Delete", "Click again to delete", async () => {
-    try { await api("DELETE", "/api/profiles/" + id); location.hash = "#/profiles"; } catch (e) { fail(e); } });
+    try { await api("DELETE", "/api/profiles/" + id); D.forget(); location.hash = "#/profiles"; } catch (e) { fail(e); } });
 
-  right.append(head(isNew ? "New profile" : v.name), h("div", {class: "panel"},
+  right.append(head(isNew ? "New profile" : p.name, D.bar), h("div", {class: "panel"},
     h("div", {class: "row"}, field("Id (file name)", idIn), field("Name", inp("name")), field("Title", inp("title", "the Analyst"))),
     field("Persona", area("persona", "Who they are, in a few sentences.")),
     field("Speaking style", inp("style")),
@@ -230,14 +275,17 @@ async function pageProfiles(id) {
     h("h2", {style: "margin-top:18px", text: "Model"}),
     h("div", {class: "row"}, field("Provider", provSel), field("Model", inp("model", "provider default")), field("Temperature", temp)),
     h("div", {class: "btns"}, save, isNew ? null : dup, del)));
+  D.watch(right, save);
 }
 
 // ── lineups ────────────────────────────────────────────────────────
+let seatOpen = {of: null, i: 0};   // the seat being edited stays open when an undo draws the page again
+
 async function pageLineups(name) {
   const [M, lineups, profiles, prov] = await Promise.all([meta(), api("GET", "/api/lineups"), api("GET", "/api/profiles"),
                                                           api("GET", "/api/providers")]);
   const list = h("div", {class: "list"}, Object.entries(lineups).map(([n, l]) => h("a", {href: "#/lineups/" + n, "aria-current": n === name ? "true" : "false"},
-    h("span", {class: "t", text: n}), h("span", {class: "r", text: `${l.seats?.length || 0} seats`}),
+    h("span", {class: "t", text: n}), h("span", {class: "r"}, n === name ? "" : unsaved("lineups/" + n), `${l.seats?.length || 0} seats`),
     h("span", {class: "s", text: l.description || ""}))));
   const right = h("section", {});
   $main.append(h("div", {class: "grid2"}, h("section", {},
@@ -248,12 +296,12 @@ async function pageLineups(name) {
   const src = isNew ? {game: "werewolf", language: "zh", default_provider: Object.keys(prov.providers)[0], options: {sheriff: true},
                        seats: profiles.map((p) => ({profile: p.id}))} : lineups[name];
   if (!src) { right.append(h("div", {class: "empty", text: "No such lineup."})); return; }
-  const v = JSON.parse(JSON.stringify(src));
-  v.options = v.options || {};
+  const D = working("lineups/" + name, {...src, options: src.options || {}}), v = D.v;
   const provOpts = Object.keys(prov.providers).map((n) => [n, n]);
   const profName = Object.fromEntries(profiles.map((p) => [p.id, p.name]));
 
-  const nameIn = h("input", {value: isNew ? "" : name, disabled: !isNew, placeholder: "lowercase, e.g. friday12"});
+  const nameIn = h("input", {value: isNew ? v.file || "" : name, disabled: !isNew, placeholder: "lowercase, e.g. friday12"});
+  nameIn.addEventListener("input", () => v.file = nameIn.value);
   const descIn = h("input", {value: v.description || ""}); descIn.addEventListener("input", () => v.description = descIn.value);
   const gameSel = select(Object.keys(M.games).map((g) => [g, g]), v.game);
   gameSel.addEventListener("change", () => { v.game = gameSel.value; v.options = {}; paintGame(); paintComp(); });
@@ -332,7 +380,8 @@ async function pageLineups(name) {
   T.under.append(campNo, ...campKey);
   const seatCard = h("div", {class: "seatcard"});
   const tokens = new Map();   // seat object → token
-  let picked = v.seats[0] || null;
+  if (seatOpen.of !== name) seatOpen = {of: name, i: 0};
+  let picked = v.seats[Math.min(seatOpen.i, v.seats.length - 1)] || null;
   const seatName = (s) => s.name || (s.human ? "You" : profName[s.profile] || s.profile || "?");
   const seatInt = (s) => s.human ? (s.intelligence ? `human · int ${s.intelligence}` : "human")
     : `int ${s.intelligence ?? v.intelligence ?? 3}`;
@@ -387,6 +436,7 @@ async function pageLineups(name) {
 
   function paintSeatCard() {
     const s = picked;
+    seatOpen.i = Math.max(0, v.seats.indexOf(s));
     if (!s) return seatCard.replaceChildren(h("p", {class: "dim", text: "Add a seat to begin."}));
     const who = select([["__human", "A human"], ...profiles.map((p) => [p.id, `${p.name} · ${p.title || p.id}`])],
                        s.human ? "__human" : s.profile);
@@ -420,6 +470,7 @@ async function pageLineups(name) {
     const n = isNew ? nameIn.value.trim() : name;
     if (!n) throw new Error("Give the lineup a name");
     await api("PUT", "/api/lineups/" + n, v);
+    if (isNew) D.forget(); else D.saved();
     return n;
   };
   const save = h("button", {class: "primary", type: "button", text: "Save"});
@@ -432,12 +483,12 @@ async function pageLineups(name) {
     catch (e) { fail(e); }
   });
   const del = isNew ? null : twoClick("Delete", "Click again to delete", async () => {
-    try { await api("DELETE", "/api/lineups/" + name); location.hash = "#/lineups"; } catch (e) { fail(e); } });
+    try { await api("DELETE", "/api/lineups/" + name); D.forget(); location.hash = "#/lineups"; } catch (e) { fail(e); } });
 
   const addSeat = h("button", {type: "button", on: {click: () => {
         const free = profiles.find((p) => !v.seats.some((s) => s.profile === p.id)) || profiles[0];
         const s = {profile: free?.id}; v.seats.push(s); picked = s; paintSeats(); }}}, icon("plus", 12), " Seat");
-  right.append(head(isNew ? "New lineup" : name, addSeat), comp,
+  right.append(head(isNew ? "New lineup" : name, D.bar, addSeat), comp,
     h("div", {class: "seating"}, wrap, seatCard),
     h("div", {style: "height:20px"}), h("div", {class: "panel"},
     h("div", {class: "row"}, field("Name (file name)", nameIn), field("Game", gameSel)),
@@ -446,6 +497,7 @@ async function pageLineups(name) {
     optRow,
     field("Intelligence", intSel, null), intNote,
     h("div", {class: "btns"}, save, play, del)));
+  D.watch(right, save);
 }
 
 // ── providers ──────────────────────────────────────────────────────
@@ -456,7 +508,8 @@ async function pageProviders() {
   const M = await meta();
   let {providers, keys} = await api("GET", "/api/providers");
   const cards = h("div");
-  const state = Object.entries(providers).map(([name, spec]) => ({name, spec: {...spec}}));
+  const D = working("providers", {list: Object.entries(providers).map(([name, spec]) => ({name, spec}))});
+  const state = D.v.list || (D.v.list = []);
 
   function card(item) {
     const s = item.spec;
@@ -516,12 +569,14 @@ async function pageProviders() {
   save.addEventListener("click", async () => {
     const out = {};
     for (const it of state) { if (!it.name) return toast("Every provider needs a name", true); out[it.name] = it.spec; }
-    try { await api("PUT", "/api/providers", out); toast("Saved"); META = null; } catch (e) { fail(e); }
+    try { await api("PUT", "/api/providers", out); toast("Saved"); META = null; D.saved(); } catch (e) { fail(e); }
   });
   const add = h("button", {type: "button", text: "+ Provider", on: {click: () => {
     state.push({name: "new-provider", spec: {type: "openai", base_url: "", model: "", api_key_env: ""}}); paintCards(); }}});
-  $main.append(head("Providers", add, save), cards,
+  const root = h("div", {}, head("Providers", D.bar, add, save), cards,
     h("p", {class: "aidnote", text: "Keys are written to .env in the repo (git-ignored), not to providers.toml."}));
+  $main.append(root);
+  D.watch(root, save);
 }
 
 route();
