@@ -1,7 +1,7 @@
 description = "You plus the eight AI profiles, 9-player 预女猎 board (3 wolves)"
 game = "werewolf"
 language = "zh"
-default_provider = "deepseek"
+default_provider = "claude-haiku"
 
 [options]
 preset = "std9"
@@ -9,20 +9,28 @@ sheriff = true
 
 [[seats]]
 profile = "ada"
+
 [[seats]]
 profile = "bram"
+
 [[seats]]
 profile = "cleo"
+
 [[seats]]
 profile = "dov"
+
 [[seats]]
 human = true
 name = "You"
+
 [[seats]]
 profile = "eli"
+
 [[seats]]
 profile = "faye"
+
 [[seats]]
 profile = "gus"
+
 [[seats]]
 profile = "hana"
