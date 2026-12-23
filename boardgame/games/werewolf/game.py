@@ -5,10 +5,9 @@ from __future__ import annotations
 import random
 import re
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 
-from ...intelligence import run_tools
-from ...players import STATUS_MARK, Decision, Player
+from ...players import Decision, Player
+from ..table import Table
 from .tools import TOOLS, describe_claim, parse_claim
 from .rules import GODS, GUARD, HUNTER, PRESETS, ROLE_NAMES, SEER, VILLAGER, WITCH, WOLF, rules_text
 
@@ -31,7 +30,9 @@ class GameOver(Exception):
         self.winner, self.reason = winner, reason
 
 
-class Werewolf:
+class Werewolf(Table):
+    tools = TOOLS
+
     def __init__(self, players: list[Player], options: dict, narrator, seed: int | None = None):
         self.players = {p.seat: p for p in players}
         self.n = len(players)
@@ -74,9 +75,6 @@ class Werewolf:
         raise ValueError(f"no preset for {self.n} players; set `roles` in the lineup")
 
     # ── who knows what ──────────────────────────────────────────────
-    def L(self, s: int | None) -> str:
-        return "nobody" if s is None else f"Seat {s} ({self.players[s].name})"
-
     def tag(self, s: int) -> str:
         """Label with role, for the god view only."""
         return f"{self.L(s)} [{ROLE_NAMES[self.role[s]].split(' ')[0]}]"
@@ -113,32 +111,9 @@ class Werewolf:
 
     def ask(self, s: int, task: str, fields: list[str], choices: list | None = None, doing: str = "deciding",
             secret: bool = False) -> Decision:
-        """`doing` is what the watchers read while this seat thinks; `secret` when being asked gives a role away."""
         if self.players[s].is_human:   # the tasks are worded for a JSON answer: "or null to abstain" → "or abstain"
             task = re.sub(r"\bnull (to|for|=) ", "", task.replace("(null", "(or null")).replace('hear "speech"', "hear it")
-        view = "# What you have seen so far\n" + ("\n".join(self.know[s]) or "(nothing yet)")
-        view += STATUS_MARK + self.status(s)
-        aids = run_tools(TOOLS, self, s, self.players[s].intelligence, self.tool_rng)
-        if aids:
-            view += "\n\n" + aids
-        with self.narr.waiting(s, doing, secret or self.dark):
-            d = self.players[s].decide(self.rules, view, task, fields, choices)
-        self.narr.event("decision", d.record(s, task, fields, aids), secret=True)
-        if d.fallback:
-            self.narr.event("info", {}, f"   (seat {s}: no usable answer, played at random: {d.error[:120]})",
-                            secret=True)
-        return d
-
-    def ask_many(self, seats, make, doing: str = "deciding") -> dict[int, Decision]:
-        """Ask several players at once (votes). `make(seat)` returns (task, fields, choices)."""
-        seats = sorted(seats)
-        together = [s for s in seats if self.parallel and self.players[s].concurrent]
-        out = {s: self.ask(s, *make(s), doing=doing) for s in seats if s not in together}
-        if together:
-            with ThreadPoolExecutor(max_workers=len(together)) as ex:
-                futs = {s: ex.submit(self.ask, s, *make(s), doing=doing) for s in together}
-                out.update({s: f.result() for s, f in futs.items()})
-        return out
+        return self.put(s, task, fields, choices, doing, secret or self.dark)
 
     def speak(self, s: int, task: str, label: str = "", explode: bool = False, campaign: bool = False) -> Decision:
         """A speech heard by everyone. Speeches may carry a role claim; a living wolf's day speech may end in 自爆."""

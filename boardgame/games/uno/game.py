@@ -8,17 +8,19 @@ from __future__ import annotations
 
 import random
 
-from ...intelligence import run_tools
-from ...players import STATUS_MARK, Decision, Player
+from ...players import Decision, Player
+from ..table import Table
 from .cards import (COLOURS, WILD4, colour_of, face_of, full_deck, hand_order, is_wild, playable, points, rules_text,
                     split_choice)
 from .tools import TOOLS
 
 HAND = 7
-RECENT = 40   # how many lines of the past an AI player is shown; older turns say nothing about the hand now
 
 
-class Uno:
+class Uno(Table):
+    tools = TOOLS
+    recent = 40   # older turns say nothing about the hand now
+
     def __init__(self, players: list[Player], options: dict, narrator, seed: int | None = None):
         self.players = {p.seat: p for p in players}
         self.n = len(players)
@@ -50,9 +52,6 @@ class Uno:
         self.lacks: dict[int, dict[str, int]] = {s: {} for s in self.players}
 
     # ── who knows what ──────────────────────────────────────────────
-    def L(self, s: int) -> str:
-        return f"Seat {s} ({self.players[s].name})"
-
     def after(self, s: int, steps: int = 1) -> int:
         return self.order[(self.order.index(s) + steps * self.dir) % self.n]
 
@@ -91,20 +90,8 @@ class Uno:
         return "\n".join(lines)
 
     def ask(self, s: int, task: str, fields: list[str], choices: list, doing: str = "choosing a card") -> Decision:
-        p, known = self.players[s], self.know[s]
-        if not p.is_human and len(known) > RECENT:
-            known = ["(earlier turns left out)"] + known[-RECENT:]
-        view = "# What you have seen so far\n" + "\n".join(known) + STATUS_MARK + self.status(s)
         self.asked = choices   # the move rater reads what is being decided
-        aids = run_tools(TOOLS, self, s, p.intelligence, self.tool_rng)
-        if aids:
-            view += "\n\n" + aids
-        with self.narr.waiting(s, doing):
-            d = p.decide(self.rules, view, task, fields, choices)
-        self.narr.event("decision", d.record(s, task, fields, aids), secret=True)
-        if d.fallback:
-            self.narr.event("info", {}, f"   (seat {s}: no usable answer, played at random: {d.error[:120]})", secret=True)
-        return d
+        return self.put(s, task, fields, choices, doing)
 
     # ── cards ───────────────────────────────────────────────────────
     def take(self, s: int, n: int) -> list[str]:

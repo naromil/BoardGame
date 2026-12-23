@@ -24,6 +24,7 @@ import random
 import re
 
 from ...intelligence import Tool
+from ..table import VoteLedger
 from .rules import GODS, GUARD, HUNTER, ROLE_NAMES, SEER, VILLAGER, WITCH, WOLF
 
 W, V, G = "W", "V", "G"
@@ -31,24 +32,6 @@ W, V, G = "W", "V", "G"
 
 def role_class(role: str) -> str:
     return W if role == WOLF else (G if role in GODS else V)
-
-
-class VoteLedger(Tool):
-    name = "Vote ledger"
-    summary = "every ballot so far, by round"
-    min_intelligence = 2
-
-    def run(self, game, seat, intelligence, rng):
-        rounds = game.vote_log if intelligence >= 3 else game.vote_log[-1:]
-        if not rounds:
-            return None
-        lines = []
-        for r in rounds:
-            ballots = " ".join(f"{v}→{'弃' if c is None else c}" for v, c in sorted(r["ballots"].items()))
-            lines.append(f"- {r['label']}: {ballots}")
-        if intelligence < 3 and len(game.vote_log) > 1:
-            lines.append("(only the latest round; you lose track of older ones)")
-        return "\n".join(lines)
 
 
 class WorldSolver(Tool):
