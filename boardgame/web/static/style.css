@@ -66,7 +66,10 @@ nav a + a { border-left: 1px solid var(--line-2); }
 nav a[aria-current="page"] { background: var(--panel-3); color: var(--ink); }
 nav a:hover { color: var(--ink); }
 
-main { padding: 26px 28px 80px; max-width: 1360px; margin: 0 auto; }
+@media (max-width: 640px) {
+  .mast { grid-template-columns: auto 1fr; padding: 14px 16px; } .mast nav { grid-column: 1 / -1; justify-self: stretch; }
+  .mast nav a { flex: 1; text-align: center; padding: 7px 4px; } }
+main { padding: 26px clamp(14px, 4vw, 28px) 80px; max-width: 1360px; margin: 0 auto; }
 
 h2 {
   font: 600 12px/1 var(--sans); letter-spacing: .16em; text-transform: uppercase;
