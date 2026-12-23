@@ -279,6 +279,8 @@ def save_lineup(name: str, body: dict):
     fewest, most = getattr(mod, "SEATS", (1, 99))
     if not fewest <= n <= most:
         raise ValueError(f"{body['game']} is for {fewest} to {most} players, not {n}")
+    if hasattr(mod, "check"):
+        mod.check(n, opts)
     if hasattr(mod, "PRESETS"):
         roles = opts.get("roles") or mod.PRESETS.get(opts.get("preset") or "", None)
         if roles is None:
@@ -347,7 +349,7 @@ def meta() -> dict:
 # ── the guests' door ─────────────────────────────────────────────────
 AWAY_AFTER = 12        # seconds without a request before a guest counts as away
 MAX_SPEECH = 1500
-GUEST_FILES = {"style.css", "table.js", "game.js", "uno.js", "app.js", "icon.svg"}
+GUEST_FILES = {"style.css", "table.js", "game.js", "uno.js", "undercover.js", "app.js", "icon.svg"}
 GUEST_PORT = 8768      # set by serve()
 guest_server: ThreadingHTTPServer | None = None
 

@@ -164,7 +164,7 @@ async function route() {
 window.addEventListener("hashchange", route);
 
 // ── games ──────────────────────────────────────────────────────────
-const WIN = {good: "Good wins", wolves: "Wolves win", draw: "Draw", stopped: "Stopped", error: "Error"};
+const WIN = {good: "Good wins", wolves: "Wolves win", civilian: "Civilians win", undercover: "Undercover wins", blank: "The blank wins", draw: "Draw", stopped: "Stopped", error: "Error"};
 const winText = (w) => WIN[w] || (w ? `${w} wins` : "unfinished");   // in some games the winner is a player
 
 async function pageGames() {

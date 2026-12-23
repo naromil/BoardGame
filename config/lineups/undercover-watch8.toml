@@ -1,0 +1,30 @@
+description = "谁是卧底: all eight AI players, two undercovers, you watch"
+game = "undercover"
+language = "zh"
+default_provider = "claude-haiku"
+
+[options]
+
+[[seats]]
+profile = "ada"
+
+[[seats]]
+profile = "bram"
+
+[[seats]]
+profile = "cleo"
+
+[[seats]]
+profile = "dov"
+
+[[seats]]
+profile = "eli"
+
+[[seats]]
+profile = "faye"
+
+[[seats]]
+profile = "gus"
+
+[[seats]]
+profile = "hana"

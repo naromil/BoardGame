@@ -44,7 +44,8 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const WHY = {"+2": "+2", "+4": "+4", challenge: "+6", bluff: "caught +4", uno: "no UNO +2"};
 
 VIEWS.uno = {
-  paced: true,
+  paced: () => 520,
+  seated: true,
   bubbleAt: () => 138,
 
   /** A few cards for the middle of the lineup editor. */

@@ -3,12 +3,15 @@
 
 const ROLE = {wolf: "Werewolf", villager: "Villager", seer: "Seer", witch: "Witch", hunter: "Hunter", guard: "Guard"};
 /** How each game is drawn. A game's own file adds its entry; 狼人杀 is what this file draws by itself. All optional:
-    build(B, G) · step(st, e, G) · paint(B, st, G, live) · caption(st, live, G) · node(e, G) · rows(G, seat) ·
+    build(B, G) · step(st, e, G) · paint(B, st, G, live) · caption(st, live, G) · node(e, G) · rows(G, seat, votes) ·
     tick(e) → [class, title] · hand(G, st, pending, answer), the player's own place under the table · key(G, key), true if it
-    used the key · paced */
+    used the key · bubbleAt(at, n), where a short bubble goes · seated, true if things lie before every seat: whoever plays
+    from this page sits at the bottom · gone, the word for a player who has left the game ·
+    tagAt([x, y]), where a vote count or the dots of someone thinking go, from the middle of their token ·
+    paced(e), how many ms to stay on an event when several arrive together */
 const VIEWS = {};
 const GODS = new Set(["seer", "witch", "hunter", "guard"]);
-const roleClass = (r) => r === "wolf" ? "wolf" : GODS.has(r) ? "god" : "villager";
+const roleClass = (r) => r === "wolf" || r === "undercover" ? "wolf" : GODS.has(r) ? "god" : "villager";
 const reduced = matchMedia("(prefers-reduced-motion: reduce)"), narrow = matchMedia("(max-width: 960px)");
 
 /** Games logged before night actions were structured carry them only as text. */
@@ -197,7 +200,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     }
     return st;
   }
-  const voteLabel = (e) => (e.text || "").replace(/^\[.*?\]\s*/, "").replace(/ votes: .*$/, "");
+  const voteLabel = (e) => (e.text || "").replace(/^\[.*?\]\s*/, "").replace(/( votes)?: .*$/, "");
   const who = (s) => `${s}号 ${G.seatMap[s]?.name || ""}`;
 
   // ── the board ────────────────────────────────────────────────────
@@ -216,7 +219,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     const phase = svg("text", {class: "phase", x: 98, y: 58});
     const sub1 = svg("text", {class: "sub", x: 98, y: 78}), sub2 = svg("text", {class: "sub faint", x: 98, y: 95});
     T.corner.append(moon, sun, phase, sub1, sub2);
-    const mine = G.view.hand ? seats.findIndex((s) => s.seat === G.me) : -1;
+    const mine = G.view.seated ? seats.findIndex((s) => s.seat === G.me) : -1;
     seats.forEach((st, k) => {
       const t = drawToken(st), i = mine < 0 ? k : k - mine + n / 2;   // who plays from this page sits at the bottom
       t.number(st.seat);
@@ -239,6 +242,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
   }
   /** A point in front of a seat: d units from the centre, t units sideways. */
   const front = (seat, d, t = 0) => onRay(G.board.at[seat], G.board.n, d, t);
+  const tagAt = (seat) => G.view.tagAt?.(front(seat, TB.seat));
   /** Repaints a layer only when what it shows has changed, so its entrance plays once. */
   function once(layer, key, paint) {
     if (G.board.key[layer] === key) return;
@@ -297,7 +301,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
                             arrowHead(end, G.chosen, "tip top"));
     });
     once("waits", live.map((a) => a.seat).join() + "|" + (st.say?.seat ?? ""), () => B.waits.replaceChildren(...live.map((a) => {
-      const [x, y] = front(a.seat, G.view.hand ? 152 : 194, st.say?.seat === a.seat ? 48 : 0);   // clear of their own bubble's tail
+      const [x, y] = tagAt(a.seat) || front(a.seat, G.view.seated ? 152 : 194, st.say?.seat === a.seat ? 48 : 0);   // clear of their own bubble's tail
       return svg("g", {class: "wait", transform: `translate(${x} ${y})`}, svg("rect", {x: -23, y: -12, width: 46, height: 24}),
         [-11, 0, 11].map((dx, k) => svg("circle", {cx: dx, r: 3.4, style: `animation-delay:${k * .22}s`})));
     })));
@@ -319,7 +323,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
   }
 
   function caption(st, live) {
-    if (st.end) return [st.end.reason, ""];
+    if (st.end) return [st.end.reason, st.end.more || ""];
     if (st.stopped && !live.length) return [cap(st.stopped.reason), "it can be continued"];
     const own = G.view.caption?.(st, live, G);
     if (own) return own;
@@ -404,7 +408,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
       B.lines.append(tip);
     }
     const tile = (seat, cls, kid, k, side = 0) => {
-      const [x, y] = front(seat, 192, side);
+      const [x, y] = tagAt(seat) || front(seat, 192, side);
       const g = svg("g", {class: "count " + cls, transform: `translate(${x} ${y})`}, svg("g", {}, kid));
       g.firstChild.style.animationDelay = `${k}ms`;
       return g;
@@ -421,6 +425,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     if (G.follow && G.targets?.has(seat)) G.choose(seat);
     else pick(G.picked === seat ? null : seat);
   }
+  G.touch = touchSeat;
   function pick(seat) { G.picked = seat; paintBoard(); paintCard(); paintFollow(); }
 
   function touches(e, seat) {
@@ -440,7 +445,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     const voted = [], against = [], claims = [];
     let spoke = 0, chars = 0;
     for (let k = 0; k <= G.idx; k++) {
-      const e = G.events[k], day = (G.phases[k] || "").replace("Day ", "D").replace("Night ", "N");
+      const e = G.events[k], day = (G.phases[k] || "").replace("Day ", "D").replace("Night ", "N").replace("Round ", "R");
       if (e.speech && e.seat === s.seat && e.kind !== "decision") {
         spoke++; chars += e.speech.length;
         if (e.claim) claims.push(`${day} ${e.claim}`);
@@ -451,22 +456,21 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
       const from = Object.entries(e.ballots).filter(([, t]) => t === s.seat).map(([v]) => v);
       if (from.length) against.push(`${when} by ${from.join(", ")}`);
     }
-    const row = (k, v) => v ? [h("dt", {text: k}), h("dd", {text: v})] : null;
+    const row = (k, v) => v?.length ? [h("dt", {text: k}), h("dd", {}, v)] : null;
+    const votes = [["voted", voted.join(" · ") || "not yet"], ["voted against", against.join(" · ") || "no one yet"]];
     card.replaceChildren(h("div", {class: "pcard" + (role ? " " + roleClass(role) : "")},
       h("div", {class: "pt"}, h("b", {text: who(s.seat)}), h("span", {class: "dim", text: s.title || (s.human ? "human" : "")}),
         role ? h("span", {class: "pill " + (role === "wolf" ? "wolves" : ""), text: ROLE[role]}) : null,
-        st.dead.has(s.seat) ? h("span", {class: "pill", text: "dead"}) : null,
+        st.dead.has(s.seat) ? h("span", {class: "pill", text: G.view.gone || "dead"}) : null,
         h("span", {class: "spacer"}), iconButton("close", "Stop following", () => pick(null))),
       h("dl", {}, row("intelligence", [s.intelligence, s.auto ? "auto" : "", s.provider].filter(Boolean).join(" · ")),
-        ...(G.view.rows ? G.view.rows(G, s.seat).map(([k, v]) => row(k, v)) : [
-          row("claimed", claims.join(" · ")), row("voted", voted.join(" · ") || "not yet"),
-          row("voted against", against.join(" · ") || "no one yet")]),
+        ...(G.view.rows?.(G, s.seat, votes) || [["claimed", claims.join(" · ")], ...votes]).map(([k, v]) => row(k, v)),
         row("spoke", spoke ? `${spoke} time${spoke > 1 ? "s" : ""} · ${chars} characters` : "not yet"))));
   }
 
   // ── the feed ─────────────────────────────────────────────────────
   function nodeFor(e) {
-    const strip = (t) => (t || "").replace(/^\[(Day|Night|Setup) \d*\]\s*/, "");
+    const strip = (t) => (t || "").replace(/^\[(Day|Night|Setup|Round) \d*\]\s*/, "");
     if (["start", "decision", "hand"].includes(e.kind)) return null;
     if (e.kind === "role") return G.filtered ? h("div", {class: "line secret", text: `You are the ${ROLE[e.role]}`
       + (e.mates.length ? `, with ${e.mates.map(who).join(" and ")}.` : ".")}) : null;
@@ -487,7 +491,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     }
     if (e.kind === "stop") return h("div", {class: "line", text: cap(e.reason) + "."});
     if (e.kind === "resume") return h("div", {class: "line", text: "The game goes on."});
-    if (e.kind === "end") return h("div", {class: "end", text: `${winText(e.winner)}: ${e.reason}`});
+    if (e.kind === "end") return h("div", {class: "end", text: `${winText(e.winner)}: ${e.reason}`}, e.more ? h("div", {class: "more", text: e.more}) : null);
     if (!e.text) return null;
     if (e.ballots) {
       const {rows, abstain} = tallyOf(e.ballots, stateAt(G.events.length - 1).sheriff);
@@ -495,7 +499,8 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
       return h("div", {class: "line"}, voteLabel(e), h("div", {class: "ballots"},
         rows.map((r) => h("div", {class: r.top ? "top" : ""}, h("b", {"data-v": r.target, text: r.target}), h("i", {text: "←"}),
           r.voters.map(v), h("em", {text: r.count}))),
-        abstain.length ? h("div", {}, h("u", {text: "abstain"}), abstain.map(v)) : null));
+        abstain.length ? h("div", {}, h("u", {text: "abstain"}), abstain.map(v)) : null),
+        e.said ? h("div", {class: "whys"}, Object.entries(e.said).map(([s, why]) => h("div", {}, h("b", {text: who(+s)}), why))) : null);
     }
     const cls = ["line", e.kind === "death" ? "death" : "", e.secret ? "secret" : "", e.kind === "wolf" ? "wolf" : ""];
     return h("div", {class: cls.join(" ")},
@@ -525,7 +530,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
       if (!G.nodes[k]) return;
       b.shown.push(k);
       if (/Sheriff election \(/.test(e.text || "")) b.sheriff = true;
-      if (e.dead) b.marks.push([k, "dead", `${e.dead.map(who).join(", ")} died`]);
+      if (e.dead) b.marks.push([k, "dead", `${e.dead.map(who).join(", ")} ${G.view.gone ? "is " + G.view.gone : "died"}`]);
       if (e.ballots) b.marks.push([k, "voted", voteLabel(e)]);
       const own = G.view.tick?.(e, G);
       if (own) b.marks.push([k, ...own]);
@@ -603,7 +608,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
   function stopPace() { clearTimeout(pace); pace = null; }
   function catchUp() {
     setIdx(nextShown(G.idx, 1), true, true);
-    if (nextShown(G.idx, 1) > G.idx && G.nodes[nextShown(G.idx, 1)]) pace = setTimeout(catchUp, reduced.matches ? 0 : 520);
+    if (nextShown(G.idx, 1) > G.idx && G.nodes[nextShown(G.idx, 1)]) pace = setTimeout(catchUp, reduced.matches ? 0 : G.view.paced(G.events[G.idx]));
     else { setIdx(G.events.length - 1, true, true); stopPace(); }
   }
   onLeave(stopPace);
@@ -621,7 +626,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
         G.hasHuman = e.seats.some((s) => s.human);
         G.view = VIEWS[e.game] || {};
         G.board = buildBoard(e.seats);
-        root.classList.toggle("cards", !!G.view.hand);
+        root.classList.toggle("cards", !!G.view.bubbleAt);
         title.querySelector("h2").textContent = `${e.game || "werewolf"} · ${e.lineup}`;
       }
       const n = nodeFor(e);
@@ -635,7 +640,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
   function paintWait() {
     const a = G.running && G.follow ? G.asking : [];
     waitLine.classList.toggle("hidden", !a.length);
-    if (a.length) waitLine.textContent = a.length === 1
+    if (a.length) waitLine.textContent = a.length === 1 && a[0].seat === G.me ? `Your turn · ${a[0].doing} · ${secs(a[0])}` : a.length === 1
       ? `${who(a[0].seat)} is ${a[0].doing} · ${G.seatMap[a[0].seat]?.provider || "you"} · ${secs(a[0])}`
       : `${a.map((x) => x.seat).join(", ")} are ${a[0].doing} · ${secs(a[0])}`;
   }
@@ -687,10 +692,11 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
          explode: "Speak, then 自爆", up: "Up from my seat", down: "Down from my seat"}[c] || c;
     const buttons = new Map((p.choices || []).map((c) => [c, h("button", {type: "button", text: name(c), on: {click: () => G.choose(c)}})]));
     const box = (k, tag, attrs) => p.fields.includes(k) ? h(tag, {...attrs, value: kept[k] || "", on: {input: hold}}) : null;
-    const speech = box("speech", "textarea", {placeholder: "What you say to the table", rows: 4});
+    const speech = box("speech", "textarea", {placeholder: "What you say to the table", rows: G.view.seated ? 2 : 4});
     const claim = box("claim", "input", {placeholder: "Claim, if this speech claims a role: seer 5:wolf 2:good · witch saved 3 · hunter (blank = none)"});
+    const guess = box("guess", "input", {placeholder: "The word"});
     const send = h("button", {class: "primary", type: "button", text: "Send", title: speech ? "Send (Ctrl+Enter)" : "Send (Enter)"});
-    function hold() { keep.set(spot, {asked: p.asked, speech: speech?.value, claim: claim?.value, choice: G.chosen}); }
+    function hold() { keep.set(spot, {asked: p.asked, speech: speech?.value, claim: claim?.value, guess: guess?.value, choice: G.chosen}); }
     G.choose = (c) => {
       G.chosen = c;
       buttons.forEach((b, x) => b.classList.toggle("on", x === c));
@@ -700,23 +706,24 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     send.addEventListener("click", async () => {
       if (p.choices && G.chosen === undefined) return toast("Pick one first", true);
       send.disabled = true;
-      if (await answer({speech: speech?.value || "", choice: G.chosen ?? null, claim: claim?.value.trim() || null})) {
+      if (await answer({speech: speech?.value || "", choice: G.chosen ?? null, claim: claim?.value.trim() || null,
+                        guess: guess?.value.trim() || null})) {
         keep.set(spot, null); G.targets = G.send = null; turn.replaceChildren(); paintBoard();
       } else send.disabled = false;
     });
     turn.append(h("div", {class: "turn", on: {keydown: (e) => {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey || e.target.matches(".choices .on"))) { e.preventDefault(); send.click(); }
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey || e.target === guess || e.target.matches(".choices .on"))) { e.preventDefault(); send.click(); }
     }}},
       h("div", {class: "task", text: p.task}),
       h("details", {}, h("summary", {text: "What you know"}), h("pre", {text: (status || "").trim()}),
         h("pre", {text: (log || "").trim()})),
-      speech, claim, p.choices ? h("div", {class: "choices"}, ...buttons.values()) : null, h("div", {class: "btns"}, send)));
+      speech, claim, guess, p.choices ? h("div", {class: "choices"}, ...buttons.values()) : null, h("div", {class: "btns"}, send)));
     G.send = send;
     G.targets = new Set((p.choices || []).filter((c) => typeof c === "number"));
     if ("choice" in kept && buttons.has(kept.choice)) G.choose(kept.choice); else paintBoard();
     if (away) return;   // still reading: the button at the foot of the page says it is their turn
     turn.scrollIntoView({block: "nearest", behavior: "smooth"});
-    speech?.focus({preventScroll: true});
+    (speech || guess)?.focus({preventScroll: true});
   }
 
   let polling = false, lost = 0;

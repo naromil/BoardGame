@@ -103,6 +103,7 @@ def seat_players(lineup: dict, *, provider_override: str | None = None, seed: in
             make = human_factory or HumanPlayer
             players.append(make(seat=i, name=s.get("name", "You"),
                                 intelligence=check_intelligence(s.get("intelligence"), f"seat {i}", allow_auto=False)))
+            players[-1].language = language
             continue
         pid = s.get("profile")
         if pid not in profiles:

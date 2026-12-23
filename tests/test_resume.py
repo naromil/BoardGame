@@ -14,7 +14,9 @@ from boardgame.web import server
 SEATS = [{"profile": p} for p in ("ada", "bram", "cleo", "dov", "eli", "faye", "gus", "hana")]
 GAMES = {"werewolf": {"game": "werewolf", "language": "en", "default_provider": "mock", "intelligence": 5,
                       "options": {"preset": "std8", "sheriff": True}, "seats": SEATS},
-         "uno": {"game": "uno", "language": "en", "default_provider": "mock", "intelligence": 3, "options": {}, "seats": SEATS[:4]}}
+         "uno": {"game": "uno", "language": "en", "default_provider": "mock", "intelligence": 3, "options": {}, "seats": SEATS[:4]},
+         "undercover": {"game": "undercover", "language": "en", "default_provider": "mock", "intelligence": 5,
+                        "options": {"blank": True, "last_guess": True}, "seats": SEATS}}
 
 
 def answer(self, req):
@@ -58,9 +60,9 @@ class ResumeTest(unittest.TestCase):
         return s
 
     def test_cut_anywhere_it_ends_the_same(self):
-        for game, seed in (("werewolf", 5), ("uno", 2)):
+        for game, seed in (("werewolf", 5), ("uno", 2), ("undercover", 3)):
             s = self.play(game, seed)
-            self.assertTrue(game == "uno" or any(e.get("claim") for e in session.read_log(s.log_path)))
+            self.assertTrue(game != "werewolf" or any(e.get("claim") for e in session.read_log(s.log_path)))
             whole, lines = plain(s.log_path), s.log_path.read_bytes().splitlines(keepends=True)
             steps = [round(1 + (len(lines) - 3) * k / 7) for k in range(1, 7)]
             for n in steps:

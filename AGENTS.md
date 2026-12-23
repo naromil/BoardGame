@@ -26,7 +26,8 @@ visible in one place in the code.
   tools, don't iterate over sets of strings, and log a decision with `Decision.record`.
   Changing the wording of a task or an event makes older stopped games impossible to
   continue; the page says so and leaves the log alone.
-- `Player.decide` is the only way to ask. Tasks are worded for a JSON answer; a person
+- `Player.decide` is the only way to ask, through `Table.put` (`games/table.py`), which adds what the seat knows, its
+  aids and the log. Tasks are worded for a JSON answer; a person
   gets plain words (`is_human`).
 - Helper tools are computed by the game and put in the player's view (no function
   calling), so they work on every provider.

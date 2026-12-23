@@ -44,6 +44,7 @@ class Player:
     is_human: bool = False
     intelligence: int | None = None   # unlocks a game's helper tools; None = no aids
     auto: bool = False                # intelligence followed the human's results (difficulty.py)
+    language: str = "zh"              # what the table speaks (the lineup's `language`)
     concurrent: bool = True           # may be asked while others are asked; a terminal takes one at a time
 
     def decide(self, rules: str, view: str, task: str, fields: list[str], choices: list | None) -> Decision:
@@ -204,6 +205,8 @@ class HumanPlayer(Player):
             d.data["claim"] = input("  claim (blank = none; e.g. seer 5:wolf 2:good · witch saved 3)> ").strip() or None
         if "uno" in fields:
             d.data["uno"] = input("  call UNO? (y/n)> ").strip().lower().startswith("y")
+        if "guess" in fields:
+            d.data["guess"] = input("  your guess> ").strip()
         if choices is not None:
             shown = ["none" if c is None else str(c) for c in choices]
             while True:

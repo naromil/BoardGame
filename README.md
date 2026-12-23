@@ -7,7 +7,7 @@ them can be swapped:
 |---|---|---|
 | Model providers | `config/providers.toml` | DeepSeek, OpenRouter (OpenAI-compatible), headless Claude (`claude -p`), mock |
 | Player profiles | `config/profiles/*.toml` | who a player is: persona, style, 1–5 scales |
-| Games | `boardgame/games/` | rules engines: 狼人杀 and UNO |
+| Games | `boardgame/games/` | rules engines: 狼人杀, UNO and 谁是卧底 |
 | Lineups | `config/lineups/*.toml` | a saved table: game, options, who sits where, on which provider |
 
 Python 3.11+ standard library only; no install step.
@@ -75,6 +75,7 @@ computer may be closing the port.
 ./bg play with-me9                         # you take seat 5 at the terminal; roles stay hidden
 ./bg play mixed8 --lang en                 # DeepSeek vs Claude, speech in English
 ./bg play uno-watch6                       # six AIs at UNO; uno-me5 seats you
+./bg play undercover-watch8                # eight AIs at 谁是卧底; undercover-me7 seats you
 ```
 
 Keys go in `.env` (git-ignored; copy `.env.example`). Each game writes a full
@@ -146,6 +147,17 @@ prompt (`boardgame/intelligence.py`).
   The move rater deals the unseen cards at random in ways that fit what this
   player has seen, plays every legal move to the end with simple players, and
   reports how often each one wins.
+  谁是卧底 (`games/undercover/tools.py`):
+
+  | Intelligence | Aids |
+  |---|---|
+  | 1 | none |
+  | 2 | the latest votes |
+  | 3 | every vote, everything each player said side by side, and the count: how many wrong votes are left, how often the odd word is yours by numbers alone |
+  | 4 | + about ten words, one of which is the other word |
+  | 5 | + the two or three words the other one can be |
+
+  Whether a clue fits a word is always left to the model.
 - **Flaws** limit a player in character, for when the model is too smart:
   "Believes the first confident Seer claim he hears."
 
@@ -184,12 +196,29 @@ prompt (`boardgame/intelligence.py`).
 - Draw cards don't stack. An empty deck is refilled from the pile.
 - Every play can carry a line of table talk.
 
+## 谁是卧底 rules implemented
+
+- 4–10 players. The civilians share a word, the undercovers hold one close to it, and nobody is told which is which.
+  One undercover, two from 8 players; `undercovers` sets another number, as long as the civilians are the majority.
+- Each round everyone gives one short clue in turn, then all vote at once, each with a reason. The most votes is out. A
+  tie means one more clue from the tied players and a second vote; tied again, nobody is out.
+- A clue may not hold the word or a telling character of it (饺, but not 子), repeat an earlier clue, or run long. Such a
+  clue is asked for again, unseen by the others; after three tries the word is blacked out (□).
+- The civilians win when nobody else is left. The undercovers win when three players are left and one of them is still in,
+  or once the civilians are no longer the majority.
+- Options: `blank` adds a player with an empty card (白板), who wins by lasting or, voted out, by guessing the civilians'
+  word; `last_guess` gives a caught undercover the same guess; `reveal = false` keeps what an outed player was a secret
+  until the end.
+- The words come from `games/undercover/words.py`: about 140 groups in Chinese and 80 in English of three or four things that are
+  easy to confuse. `words = ["牛奶", "豆浆"]` under `[options]` plays a pair of your own.
+
 ## Adding a game
 
 Add a package under `boardgame/games/` exposing `Game(players, options,
 narrator, seed).run()`, `DESCRIPTION`, `OPTIONS` and `AIDS`, and register it in
 `boardgame/games/__init__.py` (which lists what each is). To draw it, add
-`web/static/<game>.js` with its entry in `VIEWS` (see `game.js` and `uno.js`).
+`web/static/<game>.js` with its entry in `VIEWS` (see `game.js` and `uno.js`), load it in `index.html` and list it in
+`GUEST_FILES` (`web/server.py`). `Table` (`games/table.py`) asks the players and collects votes.
 AGENTS.md lists what the rest of the program relies on.
 Log anything private with `secret=True` and `to: [seats]`: a human sees only the
 secrets addressed to their seat. Ask players through `Player.decide(rules, view,

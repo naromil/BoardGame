@@ -1,0 +1,29 @@
+description = "谁是卧底: you and six AI players, one undercover"
+game = "undercover"
+language = "zh"
+default_provider = "claude-haiku"
+intelligence = "auto"
+
+[options]
+
+[[seats]]
+human = true
+name = "You"
+
+[[seats]]
+profile = "dov"
+
+[[seats]]
+profile = "hana"
+
+[[seats]]
+profile = "faye"
+
+[[seats]]
+profile = "eli"
+
+[[seats]]
+profile = "cleo"
+
+[[seats]]
+profile = "bram"
