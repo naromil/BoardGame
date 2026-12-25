@@ -32,6 +32,9 @@ idle minutes, but never while a game is running.
   player, click them at the table. The browser tab says when it is your turn, a
   half-written speech survives leaving the page, and what the others hide stays
   hidden until the game ends.
+- **The table can be heard**: a card landing, a vote, your turn, a death, night
+  falling, each from its player's side (headphones help). Your turn is called in
+  another tab too. **Sound** (M) turns it off, and the browser remembers it.
 - **Stop and continue.** A game can be stopped and continued later, also after the
   server or the computer went down in the middle: the same seed deals the same
   game, everyone repeats the answers in the log, and it goes on from there without
@@ -44,8 +47,8 @@ idle minutes, but never while a game is running.
   save or discard them, and Ctrl+Z takes each one back.
 
 Keys, also named in the tooltips: ←/→, Home, End and Space for the
-timeline, 1–9 and 0 for the seats (follow or choose), G god view, T thoughts, Esc
-to stop following, Enter or Ctrl+Enter to send, N to continue or play again. In
+timeline, 1–9 and 0 for the seats (follow or choose), G god view, T thoughts, M
+sound, Esc to stop following, Enter or Ctrl+Enter to send, N to continue or play again. In
 UNO, H goes to your hand, ←/→ move along it and Enter plays; D draws, K keeps, U
 calls UNO, A accepts, C challenges, and R Y G B name a colour.
 

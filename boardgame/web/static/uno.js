@@ -161,6 +161,11 @@ VIEWS.uno = {
       e.thought ? h("div", {class: "th", text: "⟨" + e.thought + "⟩"}) : null);
   },
 
+  sounds(e) {
+    if (e.kind === "play") return [["card", e.seat, {lag: .32}]];   // when the thrown card lands
+    if (e.kind === "draw") return Array.from({length: Math.min(6, e.n)}, () => ["card", e.seat, {hold: .08}]);
+  },
+
   tick(e) {
     if (e.uno) return ["voted", e.text];
     if (e.kind === "draw" && WHY[e.why]) return ["dead", e.text];

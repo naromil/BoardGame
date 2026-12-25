@@ -1,6 +1,7 @@
 """Several humans at one table: what each seat may see, and what the network can reach."""
 
 import json
+import re
 import tempfile
 import threading
 import time
@@ -108,7 +109,10 @@ class SeatsTest(unittest.TestCase):
                              ("POST", f"/api/games/{self.id}/stop"), ("POST", "/api/seat/wrong/answer"), ("DELETE", "/api/seat/x")):
             self.assertEqual(call(d + path, method, {})[0], 404, path)
         self.assertIn("<title>", call(self.link)[1])
-        self.assertEqual(call(d + "/app.js")[0], 200)
+        page = call(self.link)[1]
+        for name in re.findall(r'(?:src|href)="/([^"/]+\.\w+)"', page):   # everything the page loads comes through the door
+            self.assertEqual(call(f"{d}/{name}")[0], 200, name)
+        self.assertIn("/sounds.js", page)
         self.assertEqual(call(self.s + "/answer", "POST", {"speech": "x" * 30_000})[0], 413)
         self.assertEqual(call(self.s + "/answer", "POST", {}, {"Content-Length": "-1"})[0], 413)
         self.assertEqual(call(self.s + "/answer", "POST", ["not", "an", "answer"])[0], 400)

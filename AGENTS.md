@@ -38,6 +38,9 @@ visible in one place in the code.
   the `VIEWS` hooks listed at the top of `game.js`.
 - **What happens is shown where its player sits**, and a player acts there too: clicking a
   seat that is a legal answer chooses it.
+- **Sounds go with what the page plays by itself** (`moveOn` in `game.js`): live moves and Play. Stepping
+  through by hand is silent, and so is a page opened onto an older game. `sounds.js` makes the five sounds,
+  `soundsOf` says which event has which, a game adds its own with `sounds` in its view. One sound at a time.
 - **The page never scrolls away from someone reading back** (`away` in `game.js`).
 - **Nothing a person wrote is lost**: `keep` holds half-written speeches, `working` the
   unsaved edits of an editor with their undo. What can't be undone takes a second click

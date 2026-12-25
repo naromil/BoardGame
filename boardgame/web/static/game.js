@@ -8,7 +8,8 @@ const ROLE = {wolf: "Werewolf", villager: "Villager", seer: "Seer", witch: "Witc
     used the key · bubbleAt(at, n), where a short bubble goes · seated, true if things lie before every seat: whoever plays
     from this page sits at the bottom · gone, the word for a player who has left the game ·
     tagAt([x, y]), where a vote count or the dots of someone thinking go, from the middle of their token ·
-    paced(e), how many ms to stay on an event when several arrive together */
+    paced(e), how many ms to stay on an event when several arrive together ·
+    sounds(e, G), what an event sounds like, as `soundsOf` returns it */
 const VIEWS = {};
 const GODS = new Set(["seer", "witch", "hunter", "guard"]);
 const roleClass = (r) => r === "wolf" || r === "undercover" ? "wolf" : GODS.has(r) ? "god" : "villager";
@@ -42,6 +43,10 @@ function tallyOf(ballots, sheriff) {
   return {rows, abstain};
 }
 
+/** The order the votes fall in: the leading pile lands last, on top. */
+const inOrder = (rows) => [...rows].reverse().flatMap((row) => row.voters.map((voter) => ({voter, row})));
+const VOTE_STEP = 140;   // ms between two votes, slow enough to hear each
+
 /** `base` is where the game is read from: the host's `/api/games/<id>`, or a guest's own seat. */
 async function pageGame(id, startAt, base = `/api/games/${id}`) {
   const G = {events: [], nodes: [], phases: [], idx: -1, follow: true, running: true, paused: false, playing: null, asking: [],
@@ -59,6 +64,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
   const latest = h("button", {class: "latest hidden", type: "button", on: {click: () => toLatest()}});
   const godBox = h("input", {type: "checkbox", checked: true});
   const thBox = h("input", {type: "checkbox", checked: true});
+  const soundBox = h("input", {type: "checkbox", checked: Sounds.on()});
   const act = (path, then) => async () => { try { const r = await api("POST", path); then(r); } catch (e) { fail(e); } };
   const stopBtn = h("button", {type: "button", class: "danger", text: "Stop game", title: "You can continue it later",
                                on: {click: act(`/api/games/${id}/stop`, () =>
@@ -89,12 +95,15 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
       h("div", {class: "scrub"}, playBtn, track, pos),
       h("div", {class: "toggles"},
         h("label", {title: "Roles, night actions and thoughts (G)"}, godBox, "God view"), h("label", {title: "Show private thoughts (T)"}, thBox, "Thoughts"),
+        h("label", {title: "The sounds of the table (M)"}, soundBox, "Sound"),
         h("span", {class: "spacer"}), h("span", {class: "hostonly btns"}, goOnBtn, againBtn, stopBtn, openBtn, delBtn))),
     h("section", {}, guests, card, feed, waitLine, turn, latest)));
   $main.append(root);
 
   godBox.addEventListener("change", () => { G.god = godBox.checked; paintAll(); });
   thBox.addEventListener("change", () => { root.classList.toggle("nothoughts", !thBox.checked); });
+  soundBox.addEventListener("change", () => Sounds.set(soundBox.checked));
+  onLeave(Sounds.hush);
   const press = (box) => { if (!box.disabled) box.click(); };
   const typing = () => document.activeElement.matches("textarea, select, input:not([type=checkbox])");
   const KEYS = {
@@ -103,7 +112,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     Home: () => { stopPlay(); setIdx(nextShown(-1, 1), true); },
     End: () => toLatest(),
     " ": () => playBtn.click(),
-    g: () => press(godBox), t: () => press(thBox),
+    g: () => press(godBox), t: () => press(thBox), m: () => press(soundBox),
     Enter: () => G.send?.click(),
     n: () => GUEST || [goOnBtn, againBtn].find((b) => !b.classList.contains("hidden"))?.click(),
     Escape: () => G.picked && pick(null),
@@ -131,13 +140,17 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
   }
   function startPlay() {
     if (G.idx >= G.events.length - 1) setIdx(0, true);
+    Sounds.hush();
     setPlayIcon("pause", "Pause (Space)");
     G.playing = setInterval(() => {
-      if (G.idx >= G.events.length - 1) return stopPlay();
-      setIdx(nextShown(G.idx, 1), true);
+      if (G.idx >= G.events.length - 1) return stopPlay(false);   // the last sound rings out
+      moveOn(nextShown(G.idx, 1), true);
     }, 900);
   }
-  function stopPlay() { clearInterval(G.playing); G.playing = null; setPlayIcon("play", "Play (Space)"); }
+  function stopPlay(hush = true) {
+    clearInterval(G.playing); G.playing = null; setPlayIcon("play", "Play (Space)");
+    if (hush) Sounds.hush();
+  }
   onLeave(stopPlay);
 
   // ── the reader's place: whoever scrolled up to read stays there while the game goes on ──
@@ -399,14 +412,14 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
 
   function paintVote(v) {
     const B = G.board, {rows, abstain} = tallyOf(v.ballots, v.sheriff);
-    let order = 0;
-    for (const row of [...rows].reverse()) for (const s of row.voters) {   // the leading pile lands last, on top
-      const end = front(row.target, 172), delay = `animation-delay:${order++ * 70}ms`;
-      B.lines.append(svg("path", {class: "vote" + (row.top ? " top" : ""), pathLength: 1, style: delay, d: curve(front(s, 214), end)}));
+    const votes = inOrder(rows);
+    votes.forEach(({voter, row}, order) => {
+      const end = front(row.target, 172), delay = order * VOTE_STEP;
+      B.lines.append(svg("path", {class: "vote" + (row.top ? " top" : ""), pathLength: 1, style: `animation-delay:${delay}ms`, d: curve(front(voter, 214), end)}));
       const tip = arrowHead(end, row.target, "tip" + (row.top ? " top" : ""));
-      tip.style.animationDelay = `${order * 70 + 260}ms`;
+      tip.style.animationDelay = `${delay + 330}ms`;
       B.lines.append(tip);
-    }
+    });
     const tile = (seat, cls, kid, k, side = 0) => {
       const [x, y] = tagAt(seat) || front(seat, 192, side);
       const g = svg("g", {class: "count " + cls, transform: `translate(${x} ${y})`}, svg("g", {}, kid));
@@ -414,7 +427,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
       return g;
     };
     rows.forEach((r) => B.counts.append(tile(r.target, r.top ? "top" : "",
-      [svg("rect", {x: -16, y: -14, width: 32, height: 28}), svg("text", {y: 1}, r.count)], order * 70 + 200)));
+      [svg("rect", {x: -16, y: -14, width: 32, height: 28}), svg("text", {y: 1}, r.count)], votes.length * VOTE_STEP + 200)));
     abstain.forEach((s) => B.counts.append(tile(s, "none", [svg("title", {}, `${who(s)} abstains`), iconPath("abstain", 22)], 100,
       rows.some((r) => r.target === s) ? 36 : 0)));   // beside their own count, if they have one
   }
@@ -603,13 +616,48 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     paintLatest();
   }
 
+  // ── what is heard ────────────────────────────────────────────────
+  /** The sounds of event k: `[name, the seat it comes from (null: the middle), how to play it]`. */
+  function soundsOf(e, k) {
+    const own = G.view.sounds?.(e, G);
+    if (own) return own;
+    if (e.kind === (G.view.step ? "deal" : G.filtered ? "role" : "setup")) return G.seats.map((s) => ["card", s.seat, {hold: .21}]);
+    if (e.ballots) return inOrder(tallyOf(e.ballots, stateAt(k).sheriff).rows)
+      .map(({voter}, i, all) => ["vote", voter, {i, lag: .25, hold: i < all.length - 1 ? VOTE_STEP / 1000 : .5}]);
+    if (e.dead?.length) return [["death", e.dead]];
+    if (e.kind === "phase" && e.text.startsWith("Night")) return [["night", null]];
+    return [];
+  }
+  /** Which side of the table a seat is on, -1 to 1; for several seats, the middle between them. */
+  const side = (seats) => {
+    const all = [seats ?? []].flat();
+    return all.reduce((sum, s) => sum + Math.cos(seatAngle(G.board.at[s], G.board.n)), 0) / (all.length || 1);
+  };
+  /** Goes on to event i by itself, and lets what happens on the way be heard. Moving through a game by hand is silent.
+      `since`: leave out what happened before this time (in seconds). */
+  function moveOn(i, scroll, auto, since = 0) {
+    const from = G.idx + 1;
+    setIdx(i, scroll, auto);
+    if (document.hidden) return;
+    for (let k = from; k <= i; k++) {
+      if (G.events[k].t < since || Sounds.behind() > 5) continue;   // a long pile-up is dropped, not played late
+      for (const [name, seats, how] of soundsOf(G.events[k], k)) Sounds.play(name, {side: side(seats), ...how});
+    }
+  }
+  /** Calls whoever plays from this page, also when they are in another tab; not when they have only just answered. */
+  function ring() {
+    if (!G.pending || G.pending.asked === G.rung || pace !== null) return;
+    G.rung = G.pending.asked;
+    if (!(performance.now() - G.answered < 1500)) Sounds.play("turn", {side: side(G.me)});
+  }
+
   /** Walks through moves that arrived together, so each is seen being made. */
   let pace = null;
   function stopPace() { clearTimeout(pace); pace = null; }
   function catchUp() {
-    setIdx(nextShown(G.idx, 1), true, true);
+    moveOn(nextShown(G.idx, 1), true, true);
     if (nextShown(G.idx, 1) > G.idx && G.nodes[nextShown(G.idx, 1)]) pace = setTimeout(catchUp, reduced.matches ? 0 : G.view.paced(G.events[G.idx]));
-    else { setIdx(G.events.length - 1, true, true); stopPace(); }
+    else { moveOn(G.events.length - 1, true, true); stopPace(); ring(); }
   }
   onLeave(stopPace);
 
@@ -650,7 +698,7 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
     if (!G.pending) return false;
     try {
       await api("POST", `${base}/answer`, {...ans, asked: G.pending.asked});
-      G.pending = null; paintTitle(); setTimeout(poll, 150);
+      G.pending = null; G.answered = performance.now(); paintTitle(); setTimeout(poll, 150);
       return true;
     } catch (e) { fail(e); return false; }
   }
@@ -747,11 +795,12 @@ async function pageGame(id, startAt, base = `/api/games/${id}`) {
       if (r.events.length) {
         const paced = G.view.paced && follow && !first && !document.hidden;
         if (paced) { if (pace === null) catchUp(); }
-        else if (first || follow) setIdx(G.events.length - 1, follow && !first, true);
+        else if (first || follow) moveOn(G.events.length - 1, follow && !first, true,
+                                           !first ? 0 : startAt === undefined ? Date.now() / 1000 - 4 : Infinity);
         else setIdx(G.idx, false, true);
         paintRolePills();
       } else if (G.follow) { paintBoard(); paintWait(); }
-      paintTurn(r.pending); paintGuests(r.guests); paintTitle(); paintLatest();
+      paintTurn(r.pending); paintGuests(r.guests); paintTitle(); paintLatest(); ring();
       if (r.error) toast(r.error, true);
       if (r.running) return;
       if (!r.paused) keep.set("say:" + base, null);
